@@ -296,7 +296,7 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             .put("assistantIssues", JSONArray().apply {
                 state.assistantIssues.forEach {
                     put(JSONObject().put("recordingName", it.recordingName).put("driveFileId", it.driveFileId)
-                        .put("md5Checksum", it.md5Checksum ?: JSONObject.NULL).put("reason", it.reason))
+                        .put("md5Checksum", it.md5Checksum ?: JSONObject.NULL).put("reason", it.reason).put("kind", it.kind.name))
                 }
             })
             .put("transcriptionTasks", JSONArray().apply {
@@ -416,7 +416,8 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
     private fun readAssistantIssues(array: JSONArray): List<AssistantIssue> = List(array.length()) { i ->
         val o = array.getJSONObject(i)
         AssistantIssue(o.getString("recordingName"), o.getString("driveFileId"),
-            if (o.isNull("md5Checksum")) null else o.getString("md5Checksum"), o.getString("reason"))
+            if (o.isNull("md5Checksum")) null else o.getString("md5Checksum"), o.getString("reason"),
+            enumNamed(FileKind.entries.toTypedArray(), o.getString("kind"), "Type de document"))
     }
 
     private fun readSpeakerNames(array: JSONArray): List<SpeakerName> = List(array.length()) { i ->

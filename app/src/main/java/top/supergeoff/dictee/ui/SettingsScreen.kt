@@ -75,7 +75,8 @@ import top.supergeoff.dictee.storageLabel
 
 /** Une rubrique par écran, sans formulaire imbriqué sur la page principale. */
 enum class SettingsPage(val title: String) {
-    HOME("Réglages"), BOX("Boîtier"), STORAGE("Stockage et Google Drive"), TRANSCRIPTION("Transcription"), SYNTHESIS("Synthèse")
+    HOME("Réglages"), BOX("Boîtier"), STORAGE("Stockage et Google Drive"), TRANSCRIPTION("Transcription"), SYNTHESIS("Synthèse"),
+    ASSISTANTS("Assistants")
 }
 
 private val SegmentShape = RoundedCornerShape(Tokens.RADIUS_INNER_DP.dp)
@@ -120,6 +121,7 @@ fun SettingsScreen(
                     ui.local, model.transcriptionForm, model::setAutoProcessAfterRecovery, model::renameSpeakerName, model::removeSpeakerName,
                 )
                 SettingsPage.SYNTHESIS -> SynthesisSection(ui.local.synthesisSettings, model.synthesisForm, onPrompt)
+                SettingsPage.ASSISTANTS -> AssistantsSection(ui.local.assistantTemplates, model::saveAssistantTemplate, model::resetAssistantTemplate)
             }
         }
     }
@@ -129,7 +131,7 @@ fun SettingsScreen(
 internal fun SettingsHomeSections(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit, onJournal: () -> Unit, onPage: (SettingsPage) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         GroupCard {
-            val pages = listOf(SettingsPage.BOX, SettingsPage.STORAGE, SettingsPage.TRANSCRIPTION, SettingsPage.SYNTHESIS)
+            val pages = listOf(SettingsPage.BOX, SettingsPage.STORAGE, SettingsPage.TRANSCRIPTION, SettingsPage.SYNTHESIS, SettingsPage.ASSISTANTS)
             pages.forEachIndexed { index, page ->
                 if (index > 0) RowDivider()
                 ListRow(title = page.title, onClick = { onPage(page) }) { Chevron() }

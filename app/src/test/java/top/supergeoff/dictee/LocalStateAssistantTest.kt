@@ -23,7 +23,10 @@ class LocalStateAssistantTest {
             FetchedDocument("Note-20260101120000.vtt", "fileV", "a".repeat(64), DocumentOrigin.CLAUDE),
             FetchedDocument("Note-20260101120000.md", "fileM", "b".repeat(64), DocumentOrigin.EXTERNAL),
         ),
-        assistantIssues = listOf(AssistantIssue("20260101120000", "fileV", "md5x", "En-tête WEBVTT absent.")),
+        assistantIssues = listOf(
+            AssistantIssue("20260101120000", "fileV", "md5x", "En-tête WEBVTT absent."),
+            AssistantIssue("20260101120000", "fileM", null, "Fichier trop volumineux.", FileKind.MD),
+        ),
     )
 
     @Test fun assistantFieldsRoundTrip() {
@@ -110,6 +113,8 @@ class LocalStateAssistantTest {
             "requêtes absentes" to { j -> j.remove("assistantRequests") },
             "documents non tableau" to { j -> j.put("fetchedDocuments", "x") },
             "problèmes absents" to { j -> j.remove("assistantIssues") },
+            "type de document inconnu" to { j -> j.getJSONArray("assistantIssues").getJSONObject(0).put("kind", "UNKNOWN") },
+            "type de document absent" to { j -> j.getJSONArray("assistantIssues").getJSONObject(0).remove("kind") },
             "modèles absents" to { j -> j.remove("assistantTemplates") },
             "modèle non texte" to { j -> j.getJSONObject("assistantTemplates").put("claude", 42) },
         )

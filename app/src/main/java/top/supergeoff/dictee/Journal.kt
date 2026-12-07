@@ -139,7 +139,7 @@ class Journal(private val dir: File, private val clock: () -> LocalDateTime) : L
 
 /** Filtre de l'écran Journal. */
 enum class JournalFilter(val label: String) {
-    ALL("Tout"), ERRORS("Erreurs"), BLE("Bluetooth"), DRIVE("Drive"), STT("Transcription"), LLM("Synthèse");
+    ALL("Tout"), ERRORS("Erreurs"), BLE("Bluetooth"), DRIVE("Drive"), STT("Transcription"), LLM("Synthèse"), ASSISTANT("Assistant");
 
     fun accepts(line: JournalLine): Boolean = when (this) {
         ALL -> true
@@ -148,6 +148,7 @@ enum class JournalFilter(val label: String) {
         DRIVE -> line.source == Source.DRIVE
         STT -> line.source == Source.STT
         LLM -> line.source == Source.LLM
+        ASSISTANT -> line.source == Source.ASSISTANT
     }
 }
 

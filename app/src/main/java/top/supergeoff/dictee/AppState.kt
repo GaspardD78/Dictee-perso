@@ -988,6 +988,17 @@ class AppModel(
         }
     }
 
+    /** Enregistre le modèle d'un assistant. Renvoie la raison du refus (modèle vide), ou null une fois enregistré. */
+    fun saveAssistantTemplate(assistant: Assistant, template: String): String? {
+        AssistantMessage.validate(template)?.let { return it }
+        update { it.copy(assistantTemplates = it.assistantTemplates.with(assistant, template)) }
+        return null
+    }
+
+    fun resetAssistantTemplate(assistant: Assistant) {
+        update { it.copy(assistantTemplates = it.assistantTemplates.reset(assistant)) }
+    }
+
     /** Annule l'attente d'un assistant : elle n'arrête pas l'assistant dans Chrome et ne touche à aucun fichier. */
     fun cancelAssistantWait(name: String) {
         update { it.withoutAssistantRequest(name) }

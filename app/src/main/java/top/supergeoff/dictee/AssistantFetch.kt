@@ -123,7 +123,7 @@ object AssistantFetch {
         for (rejection in outcome.rejected) {
             state = state.copy(assistantIssues = state.assistantIssues
                 .filterNot { it.recordingName == recording.name && it.driveFileId == rejection.file.id } +
-                AssistantIssue(recording.name, rejection.file.id, rejection.file.md5Checksum, rejection.reason))
+                AssistantIssue(recording.name, rejection.file.id, rejection.file.md5Checksum, rejection.reason, rejection.kind))
         }
         val arrived = outcome.fetched.map { it.kind }.toSet()
         val complete = kinds.all { it in recording.phoneFiles || it in arrived }

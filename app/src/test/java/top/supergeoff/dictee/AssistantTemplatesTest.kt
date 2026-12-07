@@ -135,4 +135,10 @@ class AssistantTemplatesTest {
         assertEquals("Claude", Assistant.CLAUDE.label)
         assertEquals("Gemini", Assistant.GEMINI.label)
     }
+
+    @Test fun savedMessageWarnsAboutUnknownVariablesWithoutBlocking() {
+        assertEquals("Modèle enregistré.", AssistantMessage.savedMessage(DEFAULT_CLAUDE_TEMPLATE))
+        assertEquals("Modèle enregistré. Variables inconnues, laissées telles quelles : {{foo}}, {{bar}}",
+            AssistantMessage.savedMessage("{{foo}} {{nom}} {{bar}}"))
+    }
 }

@@ -13,7 +13,11 @@ data class AssistantRequest(val recordingName: String, val assistant: Assistant,
 data class FetchedDocument(val fileName: String, val driveFileId: String, val sha256: String, val origin: DocumentOrigin)
 
 /** Fichier de l'assistant non copié sur le téléphone, avec la raison affichée. Un fichier Drive modifié (md5 différent) est réessayé. */
-data class AssistantIssue(val recordingName: String, val driveFileId: String, val md5Checksum: String?, val reason: String)
+data class AssistantIssue(
+    val recordingName: String, val driveFileId: String, val md5Checksum: String?, val reason: String,
+    /** Document concerné : le VTT ou le MD. */
+    val kind: FileKind = FileKind.VTT,
+)
 
 /** Modèle de message d'un assistant : ``null`` suit le modèle par défaut, y compris s'il change dans une version ultérieure. */
 const val DEFAULT_CLAUDE_TEMPLATE = """Traite l'enregistrement {{fichier}} de mon dossier Google Drive « {{dossier}} »
@@ -88,6 +92,13 @@ object AssistantMessage {
     /** Variables inconnues du modèle, dans l'ordre, sans doublon : elles restent telles quelles dans le message. */
     fun unknownVariables(template: String): List<String> =
         anyVariable.findAll(template).map { it.groupValues[1] }.filter { it !in VARIABLES }.distinct().toList()
+
+    /** Message après l'enregistrement d'un modèle : les variables inconnues sont signalées, sans bloquer. */
+    fun savedMessage(template: String): String {
+        val unknown = unknownVariables(template)
+        return if (unknown.isEmpty()) "Modèle enregistré."
+        else "Modèle enregistré. Variables inconnues, laissées telles quelles : ${unknown.joinToString(", ") { "{{$it}}" }}"
+    }
 
     /** Raison du refus d'un modèle à l'enregistrement, ou null. Une variable inconnue n'est qu'un avertissement. */
     fun validate(template: String): String? = if (template.isBlank()) "Le modèle ne peut pas être vide." else null

@@ -6,7 +6,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.PersistableBundle
 
@@ -25,7 +25,7 @@ object AssistantIntents {
 
     /** Ouvre [url] dans Chrome, sinon dans le navigateur par défaut. Faux si aucun navigateur ne répond. */
     fun open(context: Context, url: String): Boolean {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val view = Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(Intent(view).setPackage(CHROME))
             true

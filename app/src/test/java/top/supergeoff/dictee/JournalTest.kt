@@ -29,6 +29,16 @@ class JournalTest {
     }
 
     @Test
+    fun `la source Assistant a son filtre et ne se mélange pas à Drive`() {
+        val j = journal(); j.add(Source.ASSISTANT, "Claude : Note-20260101120000.mp3"); j.error(Source.ASSISTANT, "Note-20260101120000.vtt non copié : x"); j.add(Source.DRIVE, "d")
+        assertEquals(2, j.lines().count { JournalFilter.ASSISTANT.accepts(it) })
+        assertEquals(1, j.lines().count { JournalFilter.DRIVE.accepts(it) })
+        assertEquals("Assistant", JournalFilter.ASSISTANT.label)
+        assertEquals(Source.ASSISTANT, j.lines().first().source)
+        assertEquals(2, j.lines().count { JournalFilter.ASSISTANT.accepts(it) || JournalFilter.ERRORS.accepts(it) && it.source == Source.ASSISTANT })
+    }
+
+    @Test
     fun `minuit ouvre un nouveau fichier`() {
         val j = journal(); now = LocalDateTime.of(2026, 10, 30, 23, 59, 59); j.add(Source.APP, "a")
         now = LocalDateTime.of(2026, 10, 31, 0, 0, 1); j.add(Source.APP, "b")
