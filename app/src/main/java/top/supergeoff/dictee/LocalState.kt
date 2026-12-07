@@ -33,7 +33,7 @@ data class KnownFolder(val id: String, val name: String, val origin: FolderOrigi
 /** Étape de traitement d'un enregistrement, dont l'erreur est gardée jusqu'à une réussite. */
 enum class Step { RECOVER, SEND, TRANSCRIBE }
 
-/** État local tenu dans `state.json`, version 9. */
+/** État local tenu dans `state.json`, version 10. */
 data class LocalState(
     val deviceAddress: String? = null,
     val deviceName: String? = null,
@@ -60,7 +60,21 @@ data class LocalState(
     val boxStatus: BoxStatus? = null,
     /** Carnet des noms de locuteurs, le plus récent en tête ; absent d'une version antérieure, il est vide. */
     val speakerNames: List<SpeakerName> = emptyList(),
+    /** Modèles de message des assistants ; une valeur absente suit le modèle par défaut. Absent d'une version antérieure à 10, il est vide. */
+    val assistantTemplates: AssistantTemplates = AssistantTemplates(),
+    /** Traitements lancés dans Chrome et pas encore terminés, au plus un par enregistrement. Ce n'est pas la file serveur. */
+    val assistantRequests: List<AssistantRequest> = emptyList(),
+    /** VTT et MD copiés depuis Drive, avec l'assistant qui les a demandés quand l'appli le sait. */
+    val fetchedDocuments: List<FetchedDocument> = emptyList(),
+    /** Fichier de l'assistant refusé à la récupération, avec la raison affichée sur la fiche. */
+    val assistantIssues: List<AssistantIssue> = emptyList(),
 ) {
+    /** Retire l'attente et le problème d'un enregistrement. Les documents déjà récupérés restent : ils décrivent des fichiers locaux. */
+    fun withoutAssistantData(recordingName: String): LocalState = copy(
+        assistantRequests = assistantRequests.filterNot { it.recordingName == recordingName },
+        assistantIssues = assistantIssues.filterNot { it.recordingName == recordingName },
+    )
+
     /** Remplace la preuve d'envoi du même nom vers la même destination. */
     fun withoutDriveReceipt(destination: DriveDestination, fileName: String): LocalState = copy(
         driveReceipts = driveReceipts.filterNot { it.destination == destination && it.fileName == fileName },
@@ -248,6 +262,27 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             .put("speakerNames", JSONArray().apply {
                 state.speakerNames.forEach { put(JSONObject().put("name", it.name).put("lastUsedAt", it.lastUsedAt)) }
             })
+            .put("assistantTemplates", JSONObject()
+                .put("claude", state.assistantTemplates.claude ?: JSONObject.NULL)
+                .put("gemini", state.assistantTemplates.gemini ?: JSONObject.NULL))
+            .put("assistantRequests", JSONArray().apply {
+                state.assistantRequests.forEach {
+                    put(JSONObject().put("recordingName", it.recordingName).put("assistant", it.assistant.name)
+                        .put("requestedAtMillis", it.requestedAtMillis))
+                }
+            })
+            .put("fetchedDocuments", JSONArray().apply {
+                state.fetchedDocuments.forEach {
+                    put(JSONObject().put("fileName", it.fileName).put("driveFileId", it.driveFileId)
+                        .put("sha256", it.sha256).put("origin", it.origin.name))
+                }
+            })
+            .put("assistantIssues", JSONArray().apply {
+                state.assistantIssues.forEach {
+                    put(JSONObject().put("recordingName", it.recordingName).put("driveFileId", it.driveFileId)
+                        .put("md5Checksum", it.md5Checksum ?: JSONObject.NULL).put("reason", it.reason))
+                }
+            })
             .put("transcriptionTasks", JSONArray().apply {
                 state.transcriptionTasks.forEach { task ->
                     put(JSONObject()
@@ -331,7 +366,41 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             boxStatus = if (version >= 8) readBoxStatus(json) else null,
             speakerNames = if (version >= 9) json.arrayOrNull("speakerNames")?.let { readSpeakerNames(it) }.orEmpty()
             else emptyList(),
+            assistantTemplates = if (version >= 10) readAssistantTemplates(json.getJSONObject("assistantTemplates")) else AssistantTemplates(),
+            assistantRequests = if (version >= 10) json.getJSONArray("assistantRequests").let { readAssistantRequests(it) } else emptyList(),
+            fetchedDocuments = if (version >= 10) json.getJSONArray("fetchedDocuments").let { readFetchedDocuments(it) } else emptyList(),
+            assistantIssues = if (version >= 10) json.getJSONArray("assistantIssues").let { readAssistantIssues(it) } else emptyList(),
         )
+    }
+
+    /** Un modèle est du texte ou null ; tout autre contenu (nombre, objet) fait échouer le chargement. */
+    private fun readTemplate(o: JSONObject, key: String): String? {
+        if (!o.has(key)) throw JSONException("Modèle d'assistant absent : $key")
+        val value = o.get(key)
+        return if (value == JSONObject.NULL) null else value as? String ?: throw JSONException("Modèle d'assistant invalide : $key")
+    }
+
+    private fun readAssistantTemplates(o: JSONObject) = AssistantTemplates(readTemplate(o, "claude"), readTemplate(o, "gemini"))
+
+    private fun <E : Enum<E>> enumNamed(values: Array<E>, name: String, what: String): E =
+        values.firstOrNull { it.name == name } ?: throw JSONException("$what inconnu : $name")
+
+    private fun readAssistantRequests(array: JSONArray): List<AssistantRequest> = List(array.length()) { i ->
+        val o = array.getJSONObject(i)
+        AssistantRequest(o.getString("recordingName"), enumNamed(Assistant.entries.toTypedArray(), o.getString("assistant"), "Assistant"),
+            o.getLong("requestedAtMillis"))
+    }
+
+    private fun readFetchedDocuments(array: JSONArray): List<FetchedDocument> = List(array.length()) { i ->
+        val o = array.getJSONObject(i)
+        FetchedDocument(o.getString("fileName"), o.getString("driveFileId"), o.getString("sha256"),
+            enumNamed(DocumentOrigin.entries.toTypedArray(), o.getString("origin"), "Origine de document"))
+    }
+
+    private fun readAssistantIssues(array: JSONArray): List<AssistantIssue> = List(array.length()) { i ->
+        val o = array.getJSONObject(i)
+        AssistantIssue(o.getString("recordingName"), o.getString("driveFileId"),
+            if (o.isNull("md5Checksum")) null else o.getString("md5Checksum"), o.getString("reason"))
     }
 
     private fun readSpeakerNames(array: JSONArray): List<SpeakerName> = List(array.length()) { i ->
@@ -490,7 +559,7 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
     }
 
     private companion object {
-        const val VERSION = 9
+        const val VERSION = 10
     }
 }
 

@@ -12,7 +12,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** Source d'une ligne du journal. */
-enum class Source { APP, BLE, FS, STT, LLM, DRIVE }
+enum class Source { APP, BLE, FS, STT, LLM, DRIVE, ASSISTANT }
 
 /** Préfixe des messages d'erreur. */
 private const val ERROR_PREFIX = "erreur : "
