@@ -62,6 +62,7 @@ sealed class Screen {
     data object Settings : Screen()
     data object BoxSettings : Screen()
     data object SynthesisSettings : Screen()
+    data object AssistantsSettings : Screen()
     data object TranscriptionSettings : Screen()
     data object StorageSettings : Screen()
     data object Prompt : Screen()
@@ -247,7 +248,7 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
             is Screen.Detail -> RecordingScreen(ui, screen.name, model, back, onSettings = { destination ->
                 push(SettingsRoutes.screen(destination))
             })
-            Screen.Settings, Screen.BoxSettings, Screen.SynthesisSettings, Screen.TranscriptionSettings, Screen.StorageSettings -> SettingsScreen(
+            Screen.Settings, Screen.BoxSettings, Screen.SynthesisSettings, Screen.AssistantsSettings, Screen.TranscriptionSettings, Screen.StorageSettings -> SettingsScreen(
                 ui = ui,
                 model = model,
                 onBack = back,

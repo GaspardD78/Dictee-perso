@@ -13,7 +13,8 @@ Dictée récupère les enregistrements du MECHEN V05 par Bluetooth et les range 
 | Sujet | Décision | Raison |
 |---|---|---|
 | Organisation des écrans | Une liste centrale, une fiche par enregistrement et une page Réglages | Un enregistrement n'apparaît qu'à un endroit, avec un seul état lisible d'un coup d'œil. |
-| Accès à Drive | Le droit `drive.file` est conservé. L'écran Dossier Drive liste les dossiers connus de l'app, et « Autre dossier… » ouvre le sélecteur Google. | Un accès complet à Drive imposerait l'écran d'application non validée et une autorisation qui expire au bout de sept jours en mode test. |
+| Accès à Drive | Le droit de base reste `drive.file`. Le droit `drive.readonly` est demandé en autorisation incrémentale, au premier usage de « Traiter avec Claude / Gemini » ou de « Vérifier sur Drive », pour relire les VTT et MD déposés par l'assistant. | `drive.file` ne voit pas les fichiers créés par un assistant. `drive.readonly` est un droit restreint : l'écran de consentement se publie « In production » sans vérification (usage personnel, moins de 100 utilisateurs), sinon l'autorisation expire au bout de sept jours en mode test. L'app ne lit que le dossier choisi. |
+| Traitement par assistant | L'utilisateur lance Claude ou Gemini dans Chrome avec un message prérempli ; l'assistant lit le MP3 dans Drive et y dépose `<nom>.vtt` et `<nom>.md`. L'app les récupère ensuite. Le traitement serveur reste inchangé. | Aucun envoi automatique de l'audio : chaque traitement est un geste explicite, sans file ni clé d'API. |
 | Stockage sur le téléphone | Dossier choisi avec le sélecteur de dossiers d'Android (Storage Access Framework), avec une permission persistante | C'est la seule façon d'écrire des fichiers dans un dossier visible par l'utilisateur et de les relire après une réinstallation de l'app. |
 | Noms de fichiers | `<Type>-<nom>.<extension>`, avec le type Note ou Call | Les noms sont identiques sur le téléphone et dans Drive, et ils correspondent aux exports de DOWAY. |
 | Interface | Jetpack Compose, avec un thème construit sur les tokens du design system | La liste groupée, la feuille du bas et le thème sombre demanderaient beaucoup plus de code en vues construites à la main. |
@@ -29,7 +30,7 @@ Dictée récupère les enregistrements du MECHEN V05 par Bluetooth et les range 
 
 ## Écrans
 
-L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile d'écrans tenue dans l'activité, sans bibliothèque de navigation. Les écrans de la pile sont l'accueil, la fiche, les réglages, le prompt de synthèse, le dossier Drive et le journal. La feuille d'association s'affiche par-dessus l'écran en cours. Les autres messages courts de l'app s'affichent en toast ; les échecs de suppression et les avis des glissements s'affichent en snackbar.
+L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile d'écrans tenue dans l'activité, sans bibliothèque de navigation. Les écrans de la pile sont l'accueil, la fiche, les réglages, le prompt de synthèse, les modèles des assistants, le dossier Drive et le journal. La feuille d'association s'affiche par-dessus l'écran en cours. Les autres messages courts de l'app s'affichent en toast ; les échecs de suppression et les avis des glissements s'affichent en snackbar.
 
 ### Premier lancement et recherche du boîtier
 
@@ -49,13 +50,15 @@ L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile
 - En sélection, les boutons suivent l'ordre « Récupérer », « VTT + MD », « Envoyer », puis « Supprimer partout » et « Libérer l'espace ». Ces deux derniers restent visibles et sont désactivés quand ils n'ont aucune cible. Un compteur nul désactive son bouton, sauf « Envoyer » en sélection explicite lorsqu'un fichier local est disponible pour rouvrir le choix. « VTT + MD » compte les MP3 exploitables auxquels il manque un VTT ou un MD, hors travaux actifs ; en sélection, il se limite aux lignes cochées. Il crée les fichiers manquants sans remplacer ceux qui existent et n'envoie rien vers Drive. Les exclusions de la sélection sont signalées ; une action collective ne reprend aucune tâche suspendue exclue du compteur.
 - Un appui long passe en sélection. La barre affiche le nombre de lignes cochées, une croix pour sortir et « Tout », qui coche les lignes du filtre en cours. Les actions portent alors sur les lignes cochées : récupérer une ligne cochée la transfère de nouveau depuis le boîtier, quel que soit son état ; « VTT + MD » ne remplace aucun fichier. La sélection se vide après l'action.
 - Hors sélection, glisser une tuile de gauche à droite ouvre la confirmation « Supprimer partout » pour cet enregistrement ; annuler remet la tuile en place. La glisser de droite à gauche lance la récupération si le MP3 est sur le boîtier et absent du téléphone, puis le VTT puis le MD, en sautant les étapes déjà faites ; l'enchaînement a lieu alors même si l'option « Créer le VTT et le MD après récupération » est désactivée. Sinon, le geste transcrit ce qui manque, VTT puis MD. Un enregistrement occupé affiche « Traitement en cours », un enregistrement complet « Déjà traité ». La tuile revient toujours en place ; le geste est désactivé en sélection.
-- Chaque ligne affiche un badge et quatre points pour les étapes Téléphone, VTT, MD et Drive. Le badge indique l'erreur, le travail en cours, l'attente ou la dernière étape faite. Une tâche en attente affiche son rang dans la file.
+- Chaque ligne affiche un badge et quatre points pour les étapes Téléphone, VTT, MD et Drive. Le badge indique l'erreur, le travail en cours, l'attente ou la dernière étape faite. Une tâche en attente affiche son rang dans la file. Un enregistrement confié à un assistant affiche « En attente de Claude » ou « En attente de Gemini », après les badges d'erreur, de récupération, d'envoi et de transcription ; cette attente n'est pas une tâche de la file. Au rafraîchissement, l'app cherche sur Drive les VTT et MD de l'assistant pour les enregistrements en attente ou ayant au moins un fichier sur le téléphone, seulement si le droit `drive.readonly` est déjà accordé.
 - La barre d'avancement affiche le type de travail, « Transcription » ou « Synthèse » pour la file de production. Les barres de récupération et d'envoi peuvent s'afficher simultanément.
 
 ### Fiche d'un enregistrement
 
 - Le titre donne le type, la date et l'heure, par exemple « Call · 30 oct. 16:05 ». Le sous-titre donne la durée et l'état.
-- Le menu propose « Supprimer partout » et « Libérer l'espace », qui ouvrent la même confirmation que la sélection, ainsi que « Récupérer à nouveau ». La récupération n'est active que si l'enregistrement est sur le boîtier, que la liaison est ouverte et qu'aucune récupération ne tourne. Le lecteur est libéré avant confirmation de la suppression.
+- Le menu propose « Supprimer partout » et « Libérer l'espace », qui ouvrent la même confirmation que la sélection, ainsi que « Récupérer à nouveau », « Traiter avec Claude », « Traiter avec Gemini » et « Vérifier sur Drive ». La récupération n'est active que si l'enregistrement est sur le boîtier, que la liaison est ouverte et qu'aucune récupération ne tourne. Le lecteur est libéré avant confirmation de la suppression.
+- Quand le VTT ou le MD manque, la carte du parcours propose « Traiter avec Claude » et « Traiter avec Gemini ». Le bouton construit le message depuis le modèle de l'assistant (variables `{{fichier}}`, `{{nom}}`, `{{lien_drive}}`, `{{dossier}}`, `{{type}}`, `{{date}}`, `{{duree}}`, `{{synthese}}`, remplacées en un seul passage ; `{{synthese}}` reprend le prompt de synthèse, ses propres variables étant remplacées, `{{intervenants}}` valant « Non disponible »), le copie dans le presse-papiers (marqué sensible sur Android 13 et plus), puis ouvre Chrome (`com.android.chrome`, à défaut le navigateur par défaut) sur `https://claude.ai/new?q=` ou `https://gemini.google.com/app?q=`. Au-delà de 8 000 caractères d'adresse, `?q=` est omis. Un toast dit « Message copié. S'il n'apparaît pas dans le champ, colle-le. ». Le MP3 doit être dans le dossier Drive choisi : sinon, le dialogue d'envoi s'ouvre et le lancement reprend après l'envoi. Refus : Drive désactivé, tâche serveur active, attente déjà ouverte, homonymes dans Drive, MP3 absent du téléphone et de Drive. Pas de multi-sélection.
+- Après un lancement, la fiche affiche « En attente de X depuis HH:mm » et permet d'annuler l'attente. « Vérifier sur Drive » relit le dossier sans restriction. L'app récupère `<nom>.vtt` et `<nom>.md` sans jamais remplacer un fichier local, par `.part` puis `.old`. Un VTT doit passer la validation WebVTT existante, en UTF-8, 5 Mio au plus (MD : 1 Mio) ; un VTT invalide n'est pas écrit (« VTT invalide » avec la raison) mais le MD est tout de même récupéré. La provenance affichée est « Claude (Drive) », « Gemini (Drive) » ou « Assistant externe ». Une récupération est annulable.
 - Le lecteur lit le MP3 du téléphone avec `MediaPlayer` : lecture, pause, barre de position et temps en minutes et secondes. Sans MP3 sur le téléphone, la fiche affiche « Le MP3 n'est pas encore sur le téléphone. ». La lecture se met en pause quand l'app passe en arrière-plan.
 - La fiche affiche le nom du fichier et son dossier. Elle se ferme d'elle-même si l'enregistrement disparaît de la liste.
 - La carte du parcours affiche les quatre étapes, la première raison utile et une seule action principale. Les onglets ne portent aucune action. En attente de configuration, « Ouvrir les réglages » mène à Transcription, ou à Stockage sur le téléphone si le dossier a changé ; pour une synthèse non configurée, il mène à Synthèse.
@@ -67,8 +70,9 @@ L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile
 
 ### Réglages
 
-- La page Réglages ouvre des sous-écrans distincts : Boîtier, Stockage et Google Drive, Transcription et Synthèse. Apparence et À propos (Journal et Version) restent en bas de la page principale. Chaque sous-écran possède son retour ; les accès directs depuis les enregistrements ouvrent la rubrique concernée.
+- La page Réglages ouvre des sous-écrans distincts : Boîtier, Stockage et Google Drive, Transcription, Synthèse et Assistants. Apparence et À propos (Journal et Version) restent en bas de la page principale. Chaque sous-écran possède son retour ; les accès directs depuis les enregistrements ouvrent la rubrique concernée.
 - Le sous-écran Transcription règle l'adresse du serveur, le modèle, la langue et la clé, protégée par Android Keystore. La langue vaut `auto` par défaut pour détecter automatiquement le français et l'anglais ; une langue déjà enregistrée, comme `fr`, reste inchangée tant que l'utilisateur ne la modifie pas. Le test de connexion n'est pas encore disponible : l'écran l'annonce pour une version ultérieure.
+- Le sous-écran Assistants édite un modèle de message par assistant, avec la liste des variables, une validation (« Le modèle ne peut pas être vide. ») et « Rétablir le modèle par défaut ». Un modèle par défaut n'est pas stocké.
 - « Glossaire complémentaire » possède une saisie unique : chaque ligne validée devient une bulle dont la croix retire cette occurrence locale. Le collage multiligne est accepté. Enregistrer intègre aussi la saisie en attente. Les entrées conservent leurs espaces et leurs variantes, par exemple `Terme (souvent entendu : a, b)`, sans tri ni dédoublonnage. Les limites sont 500 lignes et 20 000 caractères Unicode, sans troncature. Les avertissements sur les lignes de plus de cinq mots ou terminées par `.`, `!` ou `?` ne bloquent pas l’enregistrement.
 - Le glossaire est figé dans chaque tâche et transmis tel quel, avec un saut de ligne entre les entrées, dans le champ standard multipart `prompt`. Vide, il n’ajoute aucun champ. Il complète le glossaire distant lorsqu’un service en possède un et sert sinon d’indice de vocabulaire OpenAI ; il ne lit, ne remplace et n’efface jamais le glossaire distant. Il ne concerne pas la synthèse et son contenu n’est pas journalisé. Les limites propres à chaque fournisseur restent applicables. L’app n’implémente pas encore de client Realtime.
 - Sous le glossaire, le sous-écran Transcription comporte une section « Locuteurs ». Elle liste le carnet des noms, du plus récent au moins récent. « Renommer » ouvre un dialogue qui part du nom actuel, et « Supprimer » demande une confirmation. Une liste vide affiche « Aucun nom enregistré. Nomme un locuteur depuis l'onglet Transcription d'un enregistrement. ». Renommer ou supprimer un nom du carnet ne modifie aucun VTT ni MD : les fichiers déjà nommés gardent leurs noms.
@@ -94,8 +98,8 @@ L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile
 
 ### Journal
 
-- Une ligne par événement : heure, source et message. Les sources sont APP, BLE, FS, STT, LLM et DRIVE. Une ligne d'erreur commence par « erreur : » et s'affiche en rouge.
-- Les filtres sont « Tout », « Erreurs », « Bluetooth », « Drive », « Transcription » et « Synthèse ».
+- Une ligne par événement : heure, source et message. Les sources sont APP, BLE, FS, STT, LLM, DRIVE et ASSISTANT. Une ligne d'erreur commence par « erreur : » et s'affiche en rouge.
+- Les filtres sont « Tout », « Erreurs », « Bluetooth », « Drive », « Transcription », « Synthèse » et « Assistant ».
 - Le journal garde les lignes des huit dernières heures, dans un fichier par jour. L'écran et l'export ignorent les lignes plus anciennes, et le démarrage de l'app les supprime des fichiers.
 - « Copier » copie les lignes affichées avec le filtre en cours. « Exporter » partage un fichier `.txt` des huit dernières heures par le partage d'Android. « Vider » efface le journal après confirmation.
 
@@ -128,7 +132,7 @@ L'état se calcule à chaque rafraîchissement à partir des trois sources, des 
 
 ### État local
 
-Le fichier `state.json`, version 9, du stockage interne ne garde que ce qui ne se déduit pas des trois sources :
+Le fichier `state.json`, version 10, du stockage interne ne garde que ce qui ne se déduit pas des trois sources :
 
 - l'adresse et le nom du boîtier associé ;
 - la dernière lecture valide du boîtier (`0x05` : batterie, capacité, espace libre, réduction du bruit, durée des segments, rétroéclairage), rattachée à l'adresse associée et remplacée à chaque nouvelle lecture ;
@@ -142,6 +146,7 @@ Le fichier `state.json`, version 9, du stockage interne ne garde que ce qui ne s
 - les tâches durables, leurs contextes figés, phases, tentatives et éventuelles suspensions, ainsi que les empreintes de provenance des synthèses ;
 - les sujets des enregistrements et le marqueur de tentative de sujet par tâche ;
 - le carnet des noms de locuteurs, avec l'instant de dernière utilisation de chaque nom ; une version antérieure à 9 le lit vide ;
+- les modèles de messages des assistants personnalisés, les attentes d'un assistant (enregistrement, assistant, instant), les documents récupérés (nom, identifiant Drive, SHA-256, origine) et les problèmes de récupération ; une version antérieure à 10 les lit vides, une version 10 invalide est refusée ;
 - le thème.
 
 La version 4 est lue sans sujet. Après le VTT, une demande courte au service de synthèse peut produire un sujet ; un échec ne bloque pas le MD. Le sujet remplace le titre de date dans la liste et la fiche.
@@ -196,12 +201,14 @@ Niveau téléphone :
 
 ## Envoi vers Google Drive
 
-- Le droit est `drive.file`. L'app demande un jeton avant chaque requête Drive. Sur une erreur 401, elle efface le jeton en cache (`clearToken`), en redemande un et refait l'appel une seule fois. Les délais sont de 30 secondes pour la connexion et de 120 secondes pour la lecture.
+- Le droit de base est `drive.file`. Le droit `drive.readonly` s'ajoute par autorisation incrémentale au premier usage de « Traiter avec… » ou de « Vérifier sur Drive » ; un refus n'affecte pas le reste. L'app demande un jeton avant chaque requête Drive. Sur une erreur 401, elle efface le jeton en cache (`clearToken`), en redemande un et refait l'appel une seule fois. Les délais sont de 30 secondes pour la connexion et de 120 secondes pour la lecture.
 - Dossier par défaut : quand Drive est activé sans dossier choisi, l'app cherche « Dictée » parmi les dossiers connus, puis dans Drive (requête sur le nom, limitée par Google aux dossiers accessibles à l'app). Sans résultat, elle crée « Dictée » à la racine. Ce choix se fait au premier envoi.
 - Liste et fiche ouvrent le même dialogue : « MP3 + VTT + MD » ou « VTT + MD », avec le compte, le dossier, le nombre d'enregistrements et les documents manquants. Le dernier choix confirmé est conservé dans `state.json` ; annuler ne change pas ce choix et ne lance aucun envoi. Les anciens états migrent avec le choix « MP3 + VTT + MD » et sans preuve d'envoi. La sélection explicite et l'action secondaire d'une fiche terminée permettent de changer de choix. Les reprises repassent par le dialogue.
 - Les entrées Drive accessibles à l'application sont lues page par page avec leur identifiant. Le droit `drive.file` ne donne pas une vue générale du Drive : un fichier existant mais non visible à l'application peut ne pas être détecté. Un MP3 existant n'est jamais remplacé ; son ancien nom sans préfixe (`<nom>.mp3`) compte aussi. Un MP3, VTT ou MD reconnu présent seulement dans Drive crée une ligne dans la liste.
 - Les VTT et MD sont comparés par empreinte SHA-256 et preuve d'envoi, propre au compte, au dossier et à l'identifiant Drive. Un document sans preuve ou modifié est créé ou remplacé par téléversement reprenable, y compris un VTT DOWAY visible du même nom : il n'y a pas de règle « ne jamais remplacer » pour les VTT/MD envoyés. Les homonymes visibles sont signalés comme conflit plutôt que de choisir arbitrairement. La preuve est enregistrée après contrôle de taille et une erreur d'écriture arrête le lot ; une erreur d'envoi ne crée pas de preuve et les succès précédents restent acquis.
 - Les fichiers locaux restent en place. Les documents absents ne sont pas créés par l'envoi. Le parcours Drive exige les VTT et MD courants prouvés et, selon le choix, le MP3 distant ; une synthèse issue d'un ancien VTT ne termine pas le parcours.
+
+- Récupération des documents d'un assistant : le dossier choisi est listé avec `mimeType` et `md5Checksum`, les fichiers `<nom>.vtt` et `<nom>.md` sont téléchargés (`alt=media`) puis écrits sur le téléphone sans remplacer un fichier existant. Leur empreinte est gardée comme preuve d'envoi pour ne pas les renvoyer, et ils sont fusionnés à la liste `drive.file`. Limites : un fichier retouché ensuite sur le téléphone peut être refusé (403) au renvoi, et un fichier supprimé dans Drive reste connu jusqu'à la prochaine relecture.
 
 ## Travaux longs
 
@@ -276,6 +283,7 @@ Les empreintes du VTT et du MD et le modèle sont conservés en privé pour un M
 
 - Chaque ligne a la forme `HH:mm:ss SOURCE message`.
 - Les demandes reçues ou écartées, les tâches créées avec leur rang dans la file, les changements de phase, les envois de MP3, les progressions serveur à chaque pourcentage entier, les appels et réponses de synthèse, les écritures de VTT et de MD, les nouvelles tentatives, les suspensions, les échecs et les annulations sont journalisés en source STT (transcription) ou LLM (synthèse), précédés du nom de l'enregistrement quand il existe. Seuls y figurent les codes HTTP, durées et pourcentages : jamais de clé, d'adresse complète, de contenu de fichier, de corps d'erreur ni de texte de prompt. Une attente de verrou de plus de deux secondes est aussi notée.
+- La source ASSISTANT note l'assistant et le nom du fichier, jamais le contenu du message ni des documents.
 - Les requêtes Drive sont journalisées sans en-têtes ni corps : méthode, chemin, statut, durée et taille.
 - Les trames Bluetooth sont journalisées en hexadécimal, précédées de TX ou RX.
 
@@ -311,6 +319,7 @@ Les empreintes du VTT et du MD et le modèle sont conservés en privé pour un M
 | `UnifiedDeletion.kt`, `UnifiedDeletionOrchestrator.kt`, `UnifiedDeletionPresentation.kt` | Ciblage de « Supprimer partout » et « Libérer l'espace », ordre d'exécution et texte de confirmation |
 | `RecordingLocation.kt` | Filtres par emplacement et compteur de l'envoi dans le cloud |
 | `DriveClient.kt` | Dossiers, listes, téléversement, renouvellement du jeton |
+| `AssistantTemplates.kt`, `AssistantLaunch.kt`, `AssistantFetch.kt` | Modèles et variables du message, adresse et prérequis du lancement, plan et exécution de la récupération des VTT/MD |
 | `Journal.kt` | Journal sur huit heures et ses filtres |
 | `LocalState.kt` | Lecture, écriture et reprise de `state.json` |
 | `SpeakerNames.kt`, `SpeakerRenamePresentation.kt` | Étiquettes, réécriture du VTT, carnet des noms et textes du renommage groupé |
@@ -326,6 +335,7 @@ Les empreintes du VTT et du MD et le modèle sont conservés en privé pour un M
 | `GoogleAuth.kt` | Autorisation Google, jeton et révocation |
 | `WorkService.kt`, `TranscriptionWorker.kt`, `TranscriptionCoordinator.kt` | Service de premier plan, reprise WorkManager et coordinateur des tâches |
 | `TranscriptionClient.kt`, `SynthesisClient.kt`, `TranscriptionSettings.kt`, `SynthesisSettings.kt` | Clients des services, réglages et protection des clés |
+| `AssistantIntents.kt` | Presse-papiers et ouverture de Chrome |
 | `AppState.kt` | État observé par l'interface et actions de l'app |
 | `DicteeApp.kt`, `MainActivity.kt` | Application, activité unique et pile d'écrans |
 | `ui/Theme.kt`, `ui/Tokens.kt` | Tokens du design system en thème clair et sombre |
@@ -368,9 +378,12 @@ La police d'interface est Figtree (graisses 400, 500, 600 et 700, en police vari
 4. La détection des fichiers déjà présents dans Drive tient compte des noms préfixés et des noms de la version 0.1.5. Une erreur 401 déclenche un seul nouvel essai avec un jeton neuf.
 5. Les tokens de `Tokens.kt` correspondent à la copie de `tokens.json`.
 6. Le décodage de `0x05` rejette les longueurs invalides, les valeurs inconnues restent identifiables, les commandes des trois réglages sont relues avant confirmation et aucun rejeu n'est conservé après une coupure.
-7. L'APK se compile et le lint passe.
+7. Les modèles se rendent sans variable résiduelle, l'adresse est encodée en UTF-8 par pourcent et limitée à 8 000 caractères, les prérequis du lancement, le plan de récupération et la migration de `state.json` sont couverts.
+8. L'APK se compile et le lint passe.
 
 ### Sur un téléphone
+
+Le parcours Claude (lancement, dépôt du `.vtt` et du `.md` dans le dossier Drive avec un type MIME texte, récupération) est validé à la main. Le parcours Gemini, dont le préremplissage par `?q=` n'est pas vérifié, reste à tester.
 
 L'association se fait une fois, et l'app s'ouvre ensuite sur la liste. La liste montre les mêmes enregistrements que DOWAY, avec le bon type. « Récupérer » écrit les MP3 préfixés dans le dossier choisi. « Envoyer » les dépose dans « Dictée » sans créer de doublon avec les fichiers de la version 0.1.5 ni avec les exports de DOWAY. Une récupération continue écran éteint, et un boîtier éteint pendant un transfert ne laisse aucun fichier partiel.
 

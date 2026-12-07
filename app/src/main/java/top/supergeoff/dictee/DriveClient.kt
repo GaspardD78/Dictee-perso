@@ -92,7 +92,7 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         var pageToken: String? = null
         do {
             val q = "'${escape(folderId)}' in parents and trashed = false"
-            var url = "$API/files?q=${enc(q)}&fields=${enc("nextPageToken,files(id,name,size)")}&pageSize=1000"
+            var url = "$API/files?q=${enc(q)}&fields=${enc("nextPageToken,files(id,name,size,mimeType,md5Checksum)")}&pageSize=1000"
             if (pageToken != null) url += "&pageToken=${enc(pageToken)}"
             val json = JSONObject(ok(send("GET", url)))
             val files = json.optJSONArray("files") ?: JSONArray()
@@ -163,7 +163,15 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
     private fun driveFile(json: JSONObject, missingSize: Long): DriveFile {
         val id = if (json.isNull("id")) "" else json.optString("id")
         if (id.isBlank()) throw DriveException(0, "identifiant Drive absent")
-        return DriveFile(id, json.getString("name"), json.optString("size").toLongOrNull() ?: missingSize)
+        return DriveFile(id, json.getString("name"), json.optString("size").toLongOrNull() ?: missingSize,
+            json.optString("mimeType").ifEmpty { null }, json.optString("md5Checksum").ifEmpty { null })
+    }
+
+    /** Contenu du fichier [fileId] (`alt=media`). Un fichier de plus de [maxBytes] octets lève une [DriveException]. */
+    fun download(fileId: String, maxBytes: Int): ByteArray {
+        val body = ok(send("GET", "$API/files/${enc(fileId).replace("+", "%20")}?alt=media")).toByteArray(Charsets.UTF_8)
+        if (body.size > maxBytes) throw DriveException(0, "Fichier trop volumineux")
+        return body
     }
 
     /**
@@ -205,12 +213,19 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         const val RENEW_MESSAGE = "Accès Google à renouveler"
         const val FOLDER_MIME = "application/vnd.google-apps.folder"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+        /** Droit de lecture demandé au premier usage d'un assistant : il permet de voir les fichiers qu'un assistant dépose dans le dossier choisi. */
+        const val SCOPE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 
         /** Demande d'autorisation Google Play Services pour le droit `drive.file`. L'adresse du compte se lit ensuite par [accountEmail]. */
         fun authorizationRequest(): AuthorizationRequest =
             AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
+
+        /** Demande incrémentale du droit de lecture : l'accord `drive.file` déjà donné est conservé, l'écran de Google ne présente que le nouveau droit. */
+        fun readonlyAuthorizationRequest(): AuthorizationRequest =
+            AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE_READONLY))).build()
 
         /** Demande qui ouvre le sélecteur Drive de Google pour choisir un dossier, avec le même droit `drive.file`. */
         fun folderPickerRequest(): AuthorizationRequest =

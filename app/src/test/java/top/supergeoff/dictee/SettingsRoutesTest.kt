@@ -8,7 +8,7 @@ class SettingsRoutesTest {
     @Test fun menuAndDirectLinksResolveToDedicatedSettingsPages() {
         val expected = listOf(SettingsPage.HOME to Screen.Settings, SettingsPage.BOX to Screen.BoxSettings,
             SettingsPage.STORAGE to Screen.StorageSettings, SettingsPage.TRANSCRIPTION to Screen.TranscriptionSettings,
-            SettingsPage.SYNTHESIS to Screen.SynthesisSettings)
+            SettingsPage.SYNTHESIS to Screen.SynthesisSettings, SettingsPage.ASSISTANTS to Screen.AssistantsSettings)
         for ((page, screen) in expected) {
             assertEquals(screen, SettingsRoutes.screen(page))
             assertEquals(page, SettingsRoutes.page(screen))

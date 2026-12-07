@@ -14,17 +14,22 @@ object SynthesisPrompt {
     // contrairement à OpenJDK des tests JVM — la forme échappée est valide partout.
     private val variablePattern: Regex
         get() = Regex("""\{\{(type|date|duree|intervenants)\}\}""")
-    private const val UNAVAILABLE = "Non disponible"
+    internal const val UNAVAILABLE = "Non disponible"
 
     fun variables(recording: Recording, vtt: ByteArray): PromptVariables {
         val speakers = WebVtt.parse(vtt).mapNotNull { it.speaker }.distinct()
-        return PromptVariables(
-            type = recording.type.label,
-            date = RecordName.dateTime(recording.name).format(dateFormat),
-            duree = if (recording.size > 0) RecordName.formatDuration(RecordName.durationSeconds(recording.size)) else UNAVAILABLE,
-            intervenants = speakers.joinToString(", ").ifEmpty { UNAVAILABLE },
-        )
+        return variablesWithSpeakers(recording, speakers.joinToString(", ").ifEmpty { UNAVAILABLE })
     }
+
+    /** Variables d'un enregistrement dont la transcription n'existe pas encore : les intervenants sont indisponibles. */
+    fun variablesWithoutTranscript(recording: Recording): PromptVariables = variablesWithSpeakers(recording, UNAVAILABLE)
+
+    private fun variablesWithSpeakers(recording: Recording, speakers: String) = PromptVariables(
+        type = recording.type.label,
+        date = RecordName.dateTime(recording.name).format(dateFormat),
+        duree = if (recording.size > 0) RecordName.formatDuration(RecordName.durationSeconds(recording.size)) else UNAVAILABLE,
+        intervenants = speakers,
+    )
 
     fun render(template: String, values: PromptVariables): String = variablePattern.replace(template) { match ->
         when (match.groupValues[1]) {

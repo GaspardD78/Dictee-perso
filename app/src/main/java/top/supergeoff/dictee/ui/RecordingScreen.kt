@@ -59,6 +59,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.supergeoff.dictee.AppModel
+import top.supergeoff.dictee.Assistant
+import top.supergeoff.dictee.AssistantFetch
+import top.supergeoff.dictee.AssistantStart
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import top.supergeoff.dictee.DeletionMode
 import top.supergeoff.dictee.DisplayState
 import top.supergeoff.dictee.FileKind
@@ -153,12 +159,18 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
         val input = PipelineInput(recording, ui.local, ui.busy, ui.drive,
             ui.link == LinkStatus.CONNECTED && !ui.recovering, configured, current?.status ?: ProvenanceStatus.UNKNOWN, ui.documentHashes)
         val presentation = RecordingPipeline.calculate(input)
+        val assistantStart = AssistantStart.check(recording, ui.local, ui.drive)
+        val assistantWait = ui.local.assistantRequests.firstOrNull { it.recordingName == name }
         RecordingBar(recording, presentation.badge, ui.local.recordingSubjects[name], canRecover, onBack, onRecover = { model.recover(listOf(name)) },
             canRedoVtt = canRedoVtt, canRedoMd = canRedoMd,
             onRedoVtt = { model.transcribe(setOf(name), RequestedWork.REDO_VTT_AND_MD) },
             onRedoMd = { model.transcribe(setOf(name), RequestedWork.REDO_MD) },
             onDeleteEverywhere = { model.requestDeletion(DeletionMode.EVERYWHERE, setOf(name)) },
-            onFreeSpace = { model.requestDeletion(DeletionMode.FREE_SPACE, setOf(name)) })
+            onFreeSpace = { model.requestDeletion(DeletionMode.FREE_SPACE, setOf(name)) },
+            driveEnabled = ui.local.driveEnabled,
+            canLaunchAssistant = assistantStart.let { it is AssistantStart.Ready || it is AssistantStart.NeedsUpload },
+            onLaunchAssistant = { model.launchAssistant(name, it) },
+            onCheckDrive = { model.checkAssistantFiles(name) })
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -179,7 +191,16 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
                     PipelineAction.RETRY_MD -> task?.let { model.retrySynthesis(it.localId) }
                     PipelineAction.REDO_MD -> model.transcribe(setOf(name), RequestedWork.REDO_MD)
                     PipelineAction.OPEN_SETTINGS -> onSettings(presentation.settingsDestination(input))
+                    PipelineAction.LAUNCH_CLAUDE -> model.launchAssistant(name, Assistant.CLAUDE)
+                    PipelineAction.LAUNCH_GEMINI -> model.launchAssistant(name, Assistant.GEMINI)
+                    PipelineAction.CHECK_DRIVE -> model.checkAssistantFiles(name)
+                    PipelineAction.CANCEL_ASSISTANT_WAIT -> model.cancelAssistantWait(name)
                 }
+            }
+            assistantWait?.let {
+                val since = Instant.ofEpochMilli(it.requestedAtMillis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+                Text("En attente de ${it.assistant.label} depuis $since. Le traitement se fait dans Chrome ; les fichiers sont copiés dès qu'ils sont sur Drive.",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             }
             if (ui.local.driveEnabled && presentation.steps.any { it.stage == PipelineStage.DRIVE && it.status == PipelineStatus.DONE }) {
                 SecondaryButton("Envoyer sur Drive…", enabled = !ui.sending, onClick = { model.send(listOf(name)) })
@@ -188,9 +209,11 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
                 Player(playback)
                 FileLine(mp3.fileName, ui.phoneFolder)
             }
+            val assistantMdLabel = md?.let { AssistantFetch.provenanceLabel(it.fileName, ui.documentHashes[it.fileName], ui.local) }
+            val assistantVttLabel = vtt?.let { AssistantFetch.provenanceLabel(it.fileName, ui.documentHashes[it.fileName], ui.local) }
             val label = current?.let {
                 when (it.status) {
-                    ProvenanceStatus.UNKNOWN -> "Modèle et provenance inconnus."
+                    ProvenanceStatus.UNKNOWN -> assistantMdLabel ?: "Modèle et provenance inconnus."
                     ProvenanceStatus.STALE -> "Cette synthèse utilise l'ancien VTT. Modèle utilisé : ${it.model}"
                     ProvenanceStatus.CURRENT -> "Modèle utilisé : ${it.model}"
                 }
@@ -200,8 +223,10 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
             }
             RecordingDocuments(markdown = current?.markdown, provenanceLabel = label, mdPresent = md != null,
                 mdError = document?.isFailure == true, hasVtt = vtt != null) {
-                if (vtt == null) Notice("La transcription n'est pas encore disponible.") else
+                if (vtt == null) Notice("La transcription n'est pas encore disponible.") else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    assistantVttLabel?.let { Text("Transcription : $it", style = Dictee.type.caption, color = Dictee.colors.textSecondary) }
                     Transcript(model, name, vtt, playback, ui.phoneRevision, ui.local.speakerNames, speakerRenameUnavailableReason(activeTask != null))
+                }
             }
         }
         SnackbarHost(snackbarHost)
@@ -241,6 +266,7 @@ private fun RecordingBar(
     recording: Recording, badge: String, subject: String?, canRecover: Boolean, onBack: () -> Unit, onRecover: () -> Unit,
     canRedoVtt: Boolean, canRedoMd: Boolean, onRedoVtt: () -> Unit, onRedoMd: () -> Unit,
     onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
+    driveEnabled: Boolean, canLaunchAssistant: Boolean, onLaunchAssistant: (Assistant) -> Unit, onCheckDrive: () -> Unit,
 ) {
     val colors = Dictee.colors
     Row(
@@ -266,7 +292,8 @@ private fun RecordingBar(
                     color = when (badge) { "Erreur" -> colors.destructive; "Sur Drive" -> colors.success; else -> colors.textSecondary })
             }
         }
-        RecordingMenu(canRecover, onRecover, canRedoVtt, canRedoMd, onRedoVtt, onRedoMd, onDeleteEverywhere, onFreeSpace)
+        RecordingMenu(canRecover, onRecover, canRedoVtt, canRedoMd, onRedoVtt, onRedoMd, onDeleteEverywhere, onFreeSpace,
+            driveEnabled, canLaunchAssistant, onLaunchAssistant, onCheckDrive)
     }
 }
 
@@ -278,7 +305,8 @@ private fun duration(recording: Recording): String =
 @Composable
 internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
     canRedoVtt: Boolean, canRedoMd: Boolean, onRedoVtt: () -> Unit, onRedoMd: () -> Unit,
-    onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit) {
+    onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
+    driveEnabled: Boolean = false, canLaunchAssistant: Boolean = false, onLaunchAssistant: (Assistant) -> Unit = {}, onCheckDrive: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconAction(R.drawable.ic_more, "Plus d'actions") { open = true }
@@ -297,6 +325,12 @@ internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
                 onClick = { open = false; onRedoVtt() })
             DropdownMenuItem(text = { Text("Refaire le MD", style = Dictee.type.rowTitle) }, enabled = canRedoMd,
                 onClick = { open = false; onRedoMd() })
+            Assistant.entries.forEach { assistant ->
+                DropdownMenuItem(text = { Text("Traiter avec ${assistant.label}", style = Dictee.type.rowTitle) }, enabled = canLaunchAssistant,
+                    onClick = { open = false; onLaunchAssistant(assistant) })
+            }
+            DropdownMenuItem(text = { Text("Vérifier sur Drive", style = Dictee.type.rowTitle) }, enabled = driveEnabled,
+                onClick = { open = false; onCheckDrive() })
             DropdownMenuItem(
                 text = { Text(text = "Récupérer à nouveau", style = Dictee.type.rowTitle) },
                 enabled = canRecover,

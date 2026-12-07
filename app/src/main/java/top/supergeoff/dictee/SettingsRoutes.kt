@@ -10,6 +10,7 @@ internal object SettingsRoutes {
         SettingsPage.STORAGE -> Screen.StorageSettings
         SettingsPage.TRANSCRIPTION -> Screen.TranscriptionSettings
         SettingsPage.SYNTHESIS -> Screen.SynthesisSettings
+        SettingsPage.ASSISTANTS -> Screen.AssistantsSettings
     }
 
     fun screen(destination: SettingsDestination): Screen = when (destination) {
@@ -24,6 +25,7 @@ internal object SettingsRoutes {
         Screen.StorageSettings -> SettingsPage.STORAGE
         Screen.TranscriptionSettings -> SettingsPage.TRANSCRIPTION
         Screen.SynthesisSettings -> SettingsPage.SYNTHESIS
+        Screen.AssistantsSettings -> SettingsPage.ASSISTANTS
         else -> null
     }
 }

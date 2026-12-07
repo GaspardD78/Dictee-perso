@@ -404,6 +404,7 @@ class AppModel(
             launch { readDrive() }
             if (hasBluetooth()) launch { readBoxList() }
         }
+        fetchAssistantFiles(null, manual = false)
     }
 
     /** Relit la liste du boîtier ; un boîtier qui ne répond pas donne le message « Boîtier hors de portée. ». */
@@ -888,6 +889,142 @@ class AppModel(
         }
     }
 
+    // --- Traitement manuel par assistant (Chrome)
+
+    /** Lancement à reprendre quand l'envoi du MP3 demandé par [launchAssistant] est terminé. */
+    @Volatile private var assistantAfterSend: Pair<String, Assistant>? = null
+
+    /**
+     * Lance Claude ou Gemini dans Chrome pour [name] : accord de lecture Drive au premier usage, MP3 sur Drive (sinon la fenêtre d'envoi
+     * s'ouvre d'abord et l'action reprend après l'envoi), message copié, Chrome ouvert, attente enregistrée.
+     * [afterUpload] est vrai à la reprise : un MP3 toujours absent n'ouvre alors pas une seconde fois la fenêtre d'envoi.
+     */
+    fun launchAssistant(name: String, assistant: Assistant, afterUpload: Boolean = false) {
+        scope.launch {
+            val local = localRepository.awaitInitialized()
+            val recording = buildUi(local, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
+                .recordings.firstOrNull { it.name == name } ?: return@launch
+            val start = AssistantStart.check(recording, local, driveFlow.value)
+            if (start is AssistantStart.Refused) { say(start.reason); return@launch }
+            if (!authorizeReadonlyOrAsk { launchAssistant(name, assistant, afterUpload) }) return@launch
+            if (start is AssistantStart.NeedsUpload) {
+                if (afterUpload) say("Le MP3 n'est pas sur Drive. Envoie-le avec « MP3 + VTT + MD ».")
+                else send(listOf(name), onConfirmed = { assistantAfterSend = name to assistant }, choice = DriveSendChoice.ALL_FILES)
+                return@launch
+            }
+            val mp3 = (start as AssistantStart.Ready).mp3
+            val folderName = local.knownFolders.firstOrNull { it.id == local.chosenFolderId }?.name ?: DriveClient.DEFAULT_FOLDER
+            val message = AssistantMessage.render(local.assistantTemplates.templateFor(assistant), recording, mp3.id, folderName,
+                local.synthesisSettings.prompt)
+            if (update { it.withAssistantRequest(AssistantRequest(name, assistant, System.currentTimeMillis())) }.await().isFailure) return@launch
+            journal.add(Source.ASSISTANT, AssistantLaunch.journalLine(assistant, mp3.name))
+            val opened = withContext(Dispatchers.Main) {
+                AssistantIntents.copy(app, message)
+                AssistantIntents.open(app, AssistantLaunch.url(assistant, message).url)
+            }
+            if (opened) say(AssistantLaunch.COPIED_TOAST)
+            else {
+                update { it.withoutAssistantRequest(name) }
+                say("Aucun navigateur disponible. Le message est copié : colle-le dans ${assistant.label}.")
+            }
+        }
+    }
+
+    private val assistantFetchMutex = Mutex()
+
+    /** « Vérifier sur Drive » : copie le VTT et le MD de l'assistant absents du téléphone. Sans restriction d'éligibilité. */
+    fun checkAssistantFiles(name: String) {
+        scope.launch { fetchAssistantFiles(name, manual = true) }
+    }
+
+    /**
+     * Copie sur le téléphone les VTT et MD déposés dans le dossier Drive choisi, lus avec le droit `drive.readonly`.
+     * [only] nul : les enregistrements éligibles du rafraîchissement, sans jamais ouvrir d'écran d'accord (le droit doit déjà être donné).
+     * [manual] : l'accord est demandé au premier usage et le résultat est annoncé.
+     */
+    private suspend fun fetchAssistantFiles(only: String?, manual: Boolean) {
+        var local = localRepository.awaitInitialized()
+        val folderId = local.chosenFolderId
+        val account = local.driveAccount?.takeIf { it.isNotBlank() }
+        val phoneUri = local.phoneTreeUri
+        fun recordings() = buildUi(localFlow, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value).recordings
+        if (local.assistantRequests.isNotEmpty()) update { it.withoutCompletedAssistantRequests(recordings()) }
+        if (!local.driveEnabled || folderId == null || account == null || phoneUri == null) {
+            if (manual) say("Active l'envoi vers Drive et choisis un dossier d'abord.")
+            return
+        }
+        val candidates = recordings().filter { r ->
+            if (only != null) r.name == only
+            else AssistantFetch.eligibleForRefresh(r, local) && (FileKind.VTT !in r.phoneFiles || FileKind.MD !in r.phoneFiles)
+        }
+        if (candidates.isEmpty()) return
+        if (manual) { if (!authorizeReadonlyOrAsk { checkAssistantFiles(only!!) }) return }
+        else if (attempt { auth.authorizeReadonly() }.getOrNull() !is AuthState.Granted) return
+        assistantFetchMutex.withLock {
+            if (liveFlow.value.deleting) { if (manual) say("Suppression en cours, vérification annulée."); return }
+            val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, readonly = true))
+            val remote = attempt { withContext(Dispatchers.IO) { client.listEntries(folderId) } }.getOrElse { e ->
+                journal.error(Source.DRIVE, "lecture du dossier Drive (assistant) : ${reasonOf(e)}")
+                if (manual) say(if (e is DriveException && e.code == 401) DriveClient.RENEW_MESSAGE else reasonOf(e))
+                return
+            }
+            val destination = DriveDestination(account, folderId)
+            val store = PhoneFolder(app, phoneUri.toUri())
+            var wrote = false
+            for (recording in candidates) {
+                local = localFlow
+                val items = AssistantFetch.plan(recording, remote, local.assistantIssues)
+                val outcome = if (items.any { it.action == FetchAction.DOWNLOAD })
+                    withContext(Dispatchers.IO) { AssistantFetchJob(client, store, journal, app.cacheDir).run(recording, items) }
+                else FetchOutcome(emptyList(), emptyList(), emptyList())
+                val request = local.assistantRequests.firstOrNull { it.recordingName == recording.name }
+                if (outcome.fetched.isNotEmpty() || outcome.rejected.isNotEmpty()) {
+                    wrote = wrote || outcome.fetched.isNotEmpty()
+                    if (update { AssistantFetch.apply(it, recording, request, outcome, destination) }.await().isFailure) return
+                }
+                if (manual) say(AssistantFetch.summary(items, outcome))
+            }
+            if (wrote) readPhoneAfterPromotion(phoneUri)
+        }
+    }
+
+    /** Enregistre le modèle d'un assistant. Renvoie la raison du refus (modèle vide), ou null une fois enregistré. */
+    fun saveAssistantTemplate(assistant: Assistant, template: String): String? {
+        AssistantMessage.validate(template)?.let { return it }
+        update { it.copy(assistantTemplates = it.assistantTemplates.with(assistant, template)) }
+        return null
+    }
+
+    fun resetAssistantTemplate(assistant: Assistant) {
+        update { it.copy(assistantTemplates = it.assistantTemplates.reset(assistant)) }
+    }
+
+    /** Annule l'attente d'un assistant : elle n'arrête pas l'assistant dans Chrome et ne touche à aucun fichier. */
+    fun cancelAssistantWait(name: String) {
+        update { it.withoutAssistantRequest(name) }
+        note("Attente de l'assistant annulée : $name")
+    }
+
+    /**
+     * Accord de lecture Drive (`drive.readonly`), demandé en autorisation incrémentale. Vrai s'il est donné ; sinon l'écran d'accord est
+     * émis et [resume] reprendra l'action, ou l'erreur est notée.
+     */
+    private suspend fun authorizeReadonlyOrAsk(resume: () -> Unit): Boolean {
+        val state = attempt { auth.authorizeReadonly() }.getOrElse { e ->
+            journal.error(Source.DRIVE, "accord Google (lecture) : ${reasonOf(e)}")
+            say(if (e is TimeoutException) reasonOf(e) else DriveClient.RENEW_MESSAGE)
+            return false
+        }
+        return when (state) {
+            is AuthState.Granted -> true
+            is AuthState.NeedsUser -> {
+                afterGoogle = resume
+                ask(UiRequest.GoogleConsent(state.intent))
+                false
+            }
+        }
+    }
+
     /**
      * Lance la transcription de [names] (null : tout ce qui est éligible). La planification WorkManager est confirmée avant
      * la tâche durable et le service ; la boucle interactive suit ensuite les tâches jusqu'à leur fin ou leur suspension.
@@ -1067,6 +1204,7 @@ class AppModel(
         } finally {
             jobs.end()
             liveFlow.update { it.copy(sending = false, send = null, sendName = null, sendNames = emptySet()) }
+            assistantAfterSend?.also { assistantAfterSend = null }?.let { (name, assistant) -> launchAssistant(name, assistant, afterUpload = true) }
         }
     }
 
@@ -1453,7 +1591,12 @@ class AppModel(
 
     private suspend fun readListing(folderId: String) {
         attempt { withContext(Dispatchers.IO) { driveClient().listEntries(folderId) } }
-            .onSuccess { entries -> if (localFlow.chosenFolderId == folderId) driveFlow.value = DriveListing(entries.associate { it.name to it.size }, entries) }
+            .onSuccess { visible ->
+                if (localFlow.chosenFolderId != folderId) return@onSuccess
+                // Les fichiers récupérés d'un assistant ne sont pas visibles avec `drive.file` : leur preuve les garde connus, pour ne pas les renvoyer en doublon.
+                val entries = localFlow.driveAccount?.let { AssistantFetch.withFetchedEntries(visible, localFlow, DriveDestination(it, folderId)) } ?: visible
+                driveFlow.value = DriveListing(entries.associate { it.name to it.size }, entries)
+            }
             .onFailure { journal.error(Source.DRIVE, "lecture du dossier Drive : ${reasonOf(it)}") }
     }
 

@@ -12,10 +12,13 @@ data class PipelineReason(val stage: PipelineStage, val text: String)
 enum class PipelineAction {
     CANCEL_VTT, CANCEL_MD, REMOVE_FROM_QUEUE, RETRY_RECOVERY, RECOVER, RETRY_VTT,
     CREATE_VTT_AND_MD, CREATE_VTT, RETRY_MD, OPEN_SETTINGS, CREATE_MD, REDO_MD, RETRY_SEND, SEND,
+    LAUNCH_CLAUDE, LAUNCH_GEMINI, CHECK_DRIVE, CANCEL_ASSISTANT_WAIT,
 }
 data class PipelineButton(val action: PipelineAction, val label: String, val enabled: Boolean = true, val secondary: Boolean = false)
 data class PipelinePresentation(
     val steps: List<PipelineStep>, val reason: PipelineReason?, val button: PipelineButton?, val badge: String, val queueRank: Int?,
+    /** Boutons du traitement par assistant, sous l'action principale : lancer Claude ou Gemini, ou vérifier et annuler pendant l'attente. */
+    val assistantActions: List<PipelineButton> = emptyList(),
 )
 enum class SettingsDestination { STORAGE, TRANSCRIPTION, SYNTHESIS }
 
@@ -66,6 +69,9 @@ object RecordingPipeline {
             DriveSync.hasConfirmedCopy(r.name, kind, destination, listing.entries, input.local.driveReceipts)
         } == true
         fun unverified(stage: PipelineStage) = step(stage, PipelineStatus.TODO, "Absent", "Copie distante non vérifiée.")
+        val assistantWait = input.local.assistantRequests.firstOrNull { it.recordingName == r.name }
+        val assistantWaitLabel = assistantWait?.let { "En attente de ${it.assistant.label}" }
+        fun issueFor(kind: FileKind) = input.local.assistantIssues.lastOrNull { it.recordingName == r.name && it.kind == kind }
         val waitingReason = rank?.let { "${ordinal(it)} dans la file. Aucun appel n'est parti." }
         val phone = when {
             hasMp3 -> step(PipelineStage.PHONE, PipelineStatus.DONE, "Fait")
@@ -93,6 +99,9 @@ object RecordingPipeline {
             errors[Step.TRANSCRIBE] != null && !hasVtt -> step(PipelineStage.VTT, PipelineStatus.ERROR, "Erreur", errors[Step.TRANSCRIBE])
             automaticWaiting != null -> step(PipelineStage.VTT, PipelineStatus.WAITING, "À configurer", automaticWaiting.reason)
             hasVtt -> step(PipelineStage.VTT, PipelineStatus.DONE, "Fait")
+            issueFor(FileKind.VTT) != null -> step(PipelineStage.VTT, PipelineStatus.TODO, "VTT invalide",
+                "Le VTT de l'assistant est invalide : ${issueFor(FileKind.VTT)!!.reason} Il n'a pas été copié sur le téléphone.")
+            assistantWaitLabel != null -> step(PipelineStage.VTT, PipelineStatus.WAITING, assistantWaitLabel, "Le traitement se fait dans Chrome.")
             confirmedOnDrive(FileKind.VTT) -> step(PipelineStage.VTT, PipelineStatus.DONE, "Sur Drive")
             presentOnDrive(FileKind.VTT) -> unverified(PipelineStage.VTT)
             !hasMp3 -> step(PipelineStage.VTT, PipelineStatus.TODO, "Absent")
@@ -112,6 +121,9 @@ object RecordingPipeline {
             mdSuspended -> step(PipelineStage.MD, PipelineStatus.ERROR, "Suspendue", if (!mdRetryAvailable) "Relance indisponible : contexte de synthèse incomplet." else synthesis?.suspensionReason ?: task?.suspensionReason ?: "Synthèse suspendue.")
             hasMd && input.provenance == ProvenanceStatus.STALE -> step(PipelineStage.MD, PipelineStatus.TODO, "Ancien VTT", "Cette synthèse utilise l'ancien VTT.")
             hasMd -> step(PipelineStage.MD, PipelineStatus.DONE, "Fait")
+            issueFor(FileKind.MD) != null -> step(PipelineStage.MD, PipelineStatus.TODO, "MD non copié",
+                "Le MD de l'assistant n'a pas été copié : ${issueFor(FileKind.MD)!!.reason}")
+            assistantWaitLabel != null -> step(PipelineStage.MD, PipelineStatus.WAITING, assistantWaitLabel, "Le traitement se fait dans Chrome.")
             confirmedOnDrive(FileKind.MD) -> step(PipelineStage.MD, PipelineStatus.DONE, "Sur Drive")
             presentOnDrive(FileKind.MD) -> unverified(PipelineStage.MD)
             !hasMp3 -> step(PipelineStage.MD, PipelineStatus.TODO, "Absent")
@@ -159,6 +171,7 @@ object RecordingPipeline {
             vtt.status == PipelineStatus.RUNNING -> if (vtt.label.endsWith("%")) "Transcription ${vtt.label}" else "Transcription…"
             md.status == PipelineStatus.RUNNING -> "Synthèse…"
             drive.status == PipelineStatus.RUNNING -> "Envoi…"
+            assistantWaitLabel != null && (!hasVtt || !hasMd) -> assistantWaitLabel
             steps.any { it.status == PipelineStatus.WAITING } -> "En attente"
             drive.status == PipelineStatus.DONE && md.status == PipelineStatus.DONE && vtt.status == PipelineStatus.DONE -> "Sur Drive"
             md.status == PipelineStatus.DONE -> "MD"
@@ -167,7 +180,20 @@ object RecordingPipeline {
             r.onBox -> "Sur le boîtier"
             else -> "Absent"
         }
-        return PipelinePresentation(steps, reason, button, badge, rank)
+        val mp3OnDrive = input.drive?.let { Recordings.mp3InDrive(r.name, it) } == true
+        val assistantActions = when {
+            hasVtt && hasMd -> emptyList()
+            assistantWait != null -> listOf(
+                button(PipelineAction.CHECK_DRIVE, "Vérifier sur Drive", secondary = true),
+                button(PipelineAction.CANCEL_ASSISTANT_WAIT, "Annuler l'attente", secondary = true),
+            )
+            !input.local.driveEnabled || !(hasMp3 || mp3OnDrive) -> emptyList()
+            else -> listOf(
+                button(PipelineAction.LAUNCH_CLAUDE, "Traiter avec Claude", enabled = rank == null, secondary = true),
+                button(PipelineAction.LAUNCH_GEMINI, "Traiter avec Gemini", enabled = rank == null, secondary = true),
+            )
+        }
+        return PipelinePresentation(steps, reason, button, badge, rank, assistantActions)
     }
 
     private fun step(stage: PipelineStage, status: PipelineStatus, label: String, reason: String? = null) = PipelineStep(stage, status, label, reason)
