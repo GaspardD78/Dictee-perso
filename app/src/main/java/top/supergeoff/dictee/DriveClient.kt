@@ -92,7 +92,7 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         var pageToken: String? = null
         do {
             val q = "'${escape(folderId)}' in parents and trashed = false"
-            var url = "$API/files?q=${enc(q)}&fields=${enc("nextPageToken,files(id,name,size)")}&pageSize=1000"
+            var url = "$API/files?q=${enc(q)}&fields=${enc("nextPageToken,files(id,name,size,mimeType,md5Checksum)")}&pageSize=1000"
             if (pageToken != null) url += "&pageToken=${enc(pageToken)}"
             val json = JSONObject(ok(send("GET", url)))
             val files = json.optJSONArray("files") ?: JSONArray()
@@ -163,7 +163,15 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
     private fun driveFile(json: JSONObject, missingSize: Long): DriveFile {
         val id = if (json.isNull("id")) "" else json.optString("id")
         if (id.isBlank()) throw DriveException(0, "identifiant Drive absent")
-        return DriveFile(id, json.getString("name"), json.optString("size").toLongOrNull() ?: missingSize)
+        return DriveFile(id, json.getString("name"), json.optString("size").toLongOrNull() ?: missingSize,
+            json.optString("mimeType").ifEmpty { null }, json.optString("md5Checksum").ifEmpty { null })
+    }
+
+    /** Contenu du fichier [fileId] (`alt=media`). Un fichier de plus de [maxBytes] octets lève une [DriveException]. */
+    fun download(fileId: String, maxBytes: Int): ByteArray {
+        val body = ok(send("GET", "$API/files/${enc(fileId).replace("+", "%20")}?alt=media")).toByteArray(Charsets.UTF_8)
+        if (body.size > maxBytes) throw DriveException(0, "Fichier trop volumineux")
+        return body
     }
 
     /**

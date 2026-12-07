@@ -404,6 +404,7 @@ class AppModel(
             launch { readDrive() }
             if (hasBluetooth()) launch { readBoxList() }
         }
+        fetchAssistantFiles(null, manual = false)
     }
 
     /** Relit la liste du boîtier ; un boîtier qui ne répond pas donne le message « Boîtier hors de portée. ». */
@@ -926,6 +927,64 @@ class AppModel(
                 update { it.withoutAssistantRequest(name) }
                 say("Aucun navigateur disponible. Le message est copié : colle-le dans ${assistant.label}.")
             }
+        }
+    }
+
+    private val assistantFetchMutex = Mutex()
+
+    /** « Vérifier sur Drive » : copie le VTT et le MD de l'assistant absents du téléphone. Sans restriction d'éligibilité. */
+    fun checkAssistantFiles(name: String) {
+        scope.launch { fetchAssistantFiles(name, manual = true) }
+    }
+
+    /**
+     * Copie sur le téléphone les VTT et MD déposés dans le dossier Drive choisi, lus avec le droit `drive.readonly`.
+     * [only] nul : les enregistrements éligibles du rafraîchissement, sans jamais ouvrir d'écran d'accord (le droit doit déjà être donné).
+     * [manual] : l'accord est demandé au premier usage et le résultat est annoncé.
+     */
+    private suspend fun fetchAssistantFiles(only: String?, manual: Boolean) {
+        var local = localRepository.awaitInitialized()
+        val folderId = local.chosenFolderId
+        val account = local.driveAccount?.takeIf { it.isNotBlank() }
+        val phoneUri = local.phoneTreeUri
+        fun recordings() = buildUi(localFlow, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value).recordings
+        if (local.assistantRequests.isNotEmpty()) update { it.withoutCompletedAssistantRequests(recordings()) }
+        if (!local.driveEnabled || folderId == null || account == null || phoneUri == null) {
+            if (manual) say("Active l'envoi vers Drive et choisis un dossier d'abord.")
+            return
+        }
+        val candidates = recordings().filter { r ->
+            if (only != null) r.name == only
+            else AssistantFetch.eligibleForRefresh(r, local) && (FileKind.VTT !in r.phoneFiles || FileKind.MD !in r.phoneFiles)
+        }
+        if (candidates.isEmpty()) return
+        if (manual) { if (!authorizeReadonlyOrAsk { checkAssistantFiles(only!!) }) return }
+        else if (attempt { auth.authorizeReadonly() }.getOrNull() !is AuthState.Granted) return
+        assistantFetchMutex.withLock {
+            if (liveFlow.value.deleting) { if (manual) say("Suppression en cours, vérification annulée."); return }
+            val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, readonly = true))
+            val remote = attempt { withContext(Dispatchers.IO) { client.listEntries(folderId) } }.getOrElse { e ->
+                journal.error(Source.DRIVE, "lecture du dossier Drive (assistant) : ${reasonOf(e)}")
+                if (manual) say(if (e is DriveException && e.code == 401) DriveClient.RENEW_MESSAGE else reasonOf(e))
+                return
+            }
+            val destination = DriveDestination(account, folderId)
+            val store = PhoneFolder(app, phoneUri.toUri())
+            var wrote = false
+            for (recording in candidates) {
+                local = localFlow
+                val items = AssistantFetch.plan(recording, remote, local.assistantIssues)
+                val outcome = if (items.any { it.action == FetchAction.DOWNLOAD })
+                    withContext(Dispatchers.IO) { AssistantFetchJob(client, store, journal, app.cacheDir).run(recording, items) }
+                else FetchOutcome(emptyList(), emptyList(), emptyList())
+                val request = local.assistantRequests.firstOrNull { it.recordingName == recording.name }
+                if (outcome.fetched.isNotEmpty() || outcome.rejected.isNotEmpty()) {
+                    wrote = wrote || outcome.fetched.isNotEmpty()
+                    if (update { AssistantFetch.apply(it, recording, request, outcome, destination) }.await().isFailure) return
+                }
+                if (manual) say(AssistantFetch.summary(items, outcome))
+            }
+            if (wrote) readPhoneAfterPromotion(phoneUri)
         }
     }
 
@@ -1521,7 +1580,12 @@ class AppModel(
 
     private suspend fun readListing(folderId: String) {
         attempt { withContext(Dispatchers.IO) { driveClient().listEntries(folderId) } }
-            .onSuccess { entries -> if (localFlow.chosenFolderId == folderId) driveFlow.value = DriveListing(entries.associate { it.name to it.size }, entries) }
+            .onSuccess { visible ->
+                if (localFlow.chosenFolderId != folderId) return@onSuccess
+                // Les fichiers récupérés d'un assistant ne sont pas visibles avec `drive.file` : leur preuve les garde connus, pour ne pas les renvoyer en doublon.
+                val entries = localFlow.driveAccount?.let { AssistantFetch.withFetchedEntries(visible, localFlow, DriveDestination(it, folderId)) } ?: visible
+                driveFlow.value = DriveListing(entries.associate { it.name to it.size }, entries)
+            }
             .onFailure { journal.error(Source.DRIVE, "lecture du dossier Drive : ${reasonOf(it)}") }
     }
 

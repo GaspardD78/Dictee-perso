@@ -39,8 +39,35 @@ class DriveClientTest {
             json(200, """{"files":[{"id":"A2","name":"note.md"}]}"""),
         )
         assertEquals(listOf(DriveFile("A1", "note.md", 3), DriveFile("A2", "note.md", 0)), DriveClient(http, FakeTokens("t")).listEntries("F1"))
-        assertTrue(http.requests[0].query().contains("files(id,name,size)"))
+        assertTrue(http.requests[0].query().contains("files(id,name,size,mimeType,md5Checksum)"))
         assertTrue(http.requests[1].query().contains("pageToken=page 2"))
+    }
+
+    @Test
+    fun `listEntries lit le type MIME et la somme md5 quand Drive les donne`() {
+        val http = FakeHttp(json(200, """{"files":[{"id":"A1","name":"Note-20260101120000.vtt","size":"3","mimeType":"text/vtt","md5Checksum":"abc"},{"id":"A2","name":"x.md"}]}"""))
+        assertEquals(
+            listOf(DriveFile("A1", "Note-20260101120000.vtt", 3, "text/vtt", "abc"), DriveFile("A2", "x.md", 0, null, null)),
+            DriveClient(http, FakeTokens("t")).listEntries("F1"),
+        )
+    }
+
+    @Test
+    fun `download lit le contenu par alt=media et refuse un fichier trop gros`() {
+        val http = FakeHttp(json(200, "WEBVTT\n"), json(200, "x".repeat(11)))
+        val client = DriveClient(http, FakeTokens("t"))
+        assertEquals("WEBVTT\n", String(client.download("F 1+", 100)))
+        assertTrue(http.requests[0].url.endsWith("/files/F%201%2B?alt=media"))
+        assertEquals("Bearer t", http.requests[0].headers["Authorization"])
+        val e = assertThrows(DriveException::class.java) { client.download("F2", 10) }
+        assertEquals("Fichier trop volumineux", e.message)
+    }
+
+    @Test
+    fun `download renvoie l'erreur Drive d'un refus`() {
+        val http = FakeHttp(json(403, """{"error":{"message":"Interdit"}}"""))
+        val e = assertThrows(DriveException::class.java) { DriveClient(http, FakeTokens("t")).download("F1", 10) }
+        assertEquals(403, e.code)
     }
 
     @Test
@@ -151,7 +178,7 @@ class DriveClientTest {
             json(200, """{"nextPageToken":"p2","files":[{"id":"A1","name":"Call-20261030160502.mp3","size":"9880000"}]}"""),
             json(200, """{"files":[{"id":"A2","name":"Notes de réunion"}]}"""))
         assertEquals(mapOf("Call-20261030160502.mp3" to 9_880_000L, "Notes de réunion" to 0L), DriveClient(http, FakeTokens("t")).listFiles("F1"))
-        assertTrue(http.requests[0].query().contains("files(id,name,size)"))
+        assertTrue(http.requests[0].query().contains("files(id,name,size,mimeType,md5Checksum)"))
         assertTrue(http.requests[1].query().contains("pageToken=p2"))
     }
 

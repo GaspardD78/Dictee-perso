@@ -78,6 +78,13 @@ data class LocalState(
         if (assistantRequests.none { it.recordingName == recordingName }) this
         else copy(assistantRequests = assistantRequests.filterNot { it.recordingName == recordingName })
 
+    /** Ferme les attentes dont l'enregistrement a désormais son VTT et son MD sur le téléphone, quelle qu'en soit la provenance. */
+    fun withoutCompletedAssistantRequests(recordings: List<Recording>): LocalState {
+        val done = recordings.filter { FileKind.VTT in it.phoneFiles && FileKind.MD in it.phoneFiles }.map { it.name }.toSet()
+        return if (assistantRequests.none { it.recordingName in done }) this
+        else copy(assistantRequests = assistantRequests.filterNot { it.recordingName in done })
+    }
+
     /** Retire l'attente et le problème d'un enregistrement. Les documents déjà récupérés restent : ils décrivent des fichiers locaux. */
     fun withoutAssistantData(recordingName: String): LocalState = copy(
         assistantRequests = assistantRequests.filterNot { it.recordingName == recordingName },

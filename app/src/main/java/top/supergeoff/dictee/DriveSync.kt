@@ -30,7 +30,8 @@ class DriveSendRequests {
 
 data class DriveDestination(val account: String, val folderId: String)
 
-data class DriveFile(val id: String, val name: String, val size: Long)
+/** Entrée d'un dossier Drive. [mimeType] et [md5Checksum] ne servent qu'à la récupération des fichiers d'un assistant. */
+data class DriveFile(val id: String, val name: String, val size: Long, val mimeType: String? = null, val md5Checksum: String? = null)
 
 data class DriveReceipt(
     val destination: DriveDestination,

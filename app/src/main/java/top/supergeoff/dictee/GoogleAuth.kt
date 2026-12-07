@@ -70,12 +70,14 @@ class GoogleAuth(context: Context) {
      * au plus 30 secondes, puis lève une [TimeoutException].
      * Un jeton qui demande l'écran d'accord lève une [DriveException] 401 : l'utilisateur doit renouveler l'accès.
      */
-    fun tokens(account: String? = null): TokenSource = object : TokenSource {
+    fun tokens(account: String? = null, readonly: Boolean = false): TokenSource = object : TokenSource {
         override fun token(): String {
-            val request = if (account == null) DriveClient.authorizationRequest() else
-                com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope(DriveClient.SCOPE)))
-                    .setAccount(Account(account, "com.google")).build()
+            val scope = if (readonly) DriveClient.SCOPE_READONLY else DriveClient.SCOPE
+            val request = if (account == null) {
+                if (readonly) DriveClient.readonlyAuthorizationRequest() else DriveClient.authorizationRequest()
+            } else com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
+                .setRequestedScopes(listOf(Scope(scope)))
+                .setAccount(Account(account, "com.google")).build()
             val result = awaitBlocking(client.authorize(request))
             if (result.hasResolution()) throw DriveException(401, DriveClient.RENEW_MESSAGE)
             return result.accessToken ?: throw DriveException(401, DriveClient.RENEW_MESSAGE)
