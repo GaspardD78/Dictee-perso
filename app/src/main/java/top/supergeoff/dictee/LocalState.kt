@@ -69,6 +69,15 @@ data class LocalState(
     /** Fichier de l'assistant refusé à la récupération, avec la raison affichée sur la fiche. */
     val assistantIssues: List<AssistantIssue> = emptyList(),
 ) {
+    /** Ouvre l'attente d'un enregistrement ; une attente déjà ouverte pour lui est remplacée. */
+    fun withAssistantRequest(request: AssistantRequest): LocalState = copy(
+        assistantRequests = assistantRequests.filterNot { it.recordingName == request.recordingName } + request,
+    )
+
+    fun withoutAssistantRequest(recordingName: String): LocalState =
+        if (assistantRequests.none { it.recordingName == recordingName }) this
+        else copy(assistantRequests = assistantRequests.filterNot { it.recordingName == recordingName })
+
     /** Retire l'attente et le problème d'un enregistrement. Les documents déjà récupérés restent : ils décrivent des fichiers locaux. */
     fun withoutAssistantData(recordingName: String): LocalState = copy(
         assistantRequests = assistantRequests.filterNot { it.recordingName == recordingName },

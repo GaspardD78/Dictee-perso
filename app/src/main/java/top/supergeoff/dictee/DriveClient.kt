@@ -205,12 +205,19 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         const val RENEW_MESSAGE = "Accès Google à renouveler"
         const val FOLDER_MIME = "application/vnd.google-apps.folder"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
+
+        /** Droit de lecture demandé au premier usage d'un assistant : il permet de voir les fichiers qu'un assistant dépose dans le dossier choisi. */
+        const val SCOPE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 
         /** Demande d'autorisation Google Play Services pour le droit `drive.file`. L'adresse du compte se lit ensuite par [accountEmail]. */
         fun authorizationRequest(): AuthorizationRequest =
             AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
+
+        /** Demande incrémentale du droit de lecture : l'accord `drive.file` déjà donné est conservé, l'écran de Google ne présente que le nouveau droit. */
+        fun readonlyAuthorizationRequest(): AuthorizationRequest =
+            AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE_READONLY))).build()
 
         /** Demande qui ouvre le sélecteur Drive de Google pour choisir un dossier, avec le même droit `drive.file`. */
         fun folderPickerRequest(): AuthorizationRequest =

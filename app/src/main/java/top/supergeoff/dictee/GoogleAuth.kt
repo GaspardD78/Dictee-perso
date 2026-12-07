@@ -46,6 +46,17 @@ class GoogleAuth(context: Context) {
         return AuthState.Granted
     }
 
+    /**
+     * Comme [authorize], pour le droit de lecture `drive.readonly`, demandé en autorisation incrémentale au premier usage d'un assistant.
+     * L'accord de base `drive.file` n'est pas touché.
+     */
+    suspend fun authorizeReadonly(): AuthState {
+        val result = client.authorize(DriveClient.readonlyAuthorizationRequest()).await()
+        if (result.hasResolution()) return AuthState.NeedsUser(result.pendingIntent!!)
+        if (result.accessToken == null) throw DriveException(401, DriveClient.RENEW_MESSAGE)
+        return AuthState.Granted
+    }
+
     /** Lit le retour de l'écran d'accord. Faux si Google n'a pas donné de jeton. */
     fun granted(data: Intent?): Boolean =
         try {

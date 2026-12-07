@@ -888,6 +888,73 @@ class AppModel(
         }
     }
 
+    // --- Traitement manuel par assistant (Chrome)
+
+    /** Lancement à reprendre quand l'envoi du MP3 demandé par [launchAssistant] est terminé. */
+    @Volatile private var assistantAfterSend: Pair<String, Assistant>? = null
+
+    /**
+     * Lance Claude ou Gemini dans Chrome pour [name] : accord de lecture Drive au premier usage, MP3 sur Drive (sinon la fenêtre d'envoi
+     * s'ouvre d'abord et l'action reprend après l'envoi), message copié, Chrome ouvert, attente enregistrée.
+     * [afterUpload] est vrai à la reprise : un MP3 toujours absent n'ouvre alors pas une seconde fois la fenêtre d'envoi.
+     */
+    fun launchAssistant(name: String, assistant: Assistant, afterUpload: Boolean = false) {
+        scope.launch {
+            val local = localRepository.awaitInitialized()
+            val recording = buildUi(local, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
+                .recordings.firstOrNull { it.name == name } ?: return@launch
+            val start = AssistantStart.check(recording, local, driveFlow.value)
+            if (start is AssistantStart.Refused) { say(start.reason); return@launch }
+            if (!authorizeReadonlyOrAsk { launchAssistant(name, assistant, afterUpload) }) return@launch
+            if (start is AssistantStart.NeedsUpload) {
+                if (afterUpload) say("Le MP3 n'est pas sur Drive. Envoie-le avec « MP3 + VTT + MD ».")
+                else send(listOf(name), onConfirmed = { assistantAfterSend = name to assistant }, choice = DriveSendChoice.ALL_FILES)
+                return@launch
+            }
+            val mp3 = (start as AssistantStart.Ready).mp3
+            val folderName = local.knownFolders.firstOrNull { it.id == local.chosenFolderId }?.name ?: DriveClient.DEFAULT_FOLDER
+            val message = AssistantMessage.render(local.assistantTemplates.templateFor(assistant), recording, mp3.id, folderName,
+                local.synthesisSettings.prompt)
+            if (update { it.withAssistantRequest(AssistantRequest(name, assistant, System.currentTimeMillis())) }.await().isFailure) return@launch
+            journal.add(Source.ASSISTANT, AssistantLaunch.journalLine(assistant, mp3.name))
+            val opened = withContext(Dispatchers.Main) {
+                AssistantIntents.copy(app, message)
+                AssistantIntents.open(app, AssistantLaunch.url(assistant, message).url)
+            }
+            if (opened) say(AssistantLaunch.COPIED_TOAST)
+            else {
+                update { it.withoutAssistantRequest(name) }
+                say("Aucun navigateur disponible. Le message est copié : colle-le dans ${assistant.label}.")
+            }
+        }
+    }
+
+    /** Annule l'attente d'un assistant : elle n'arrête pas l'assistant dans Chrome et ne touche à aucun fichier. */
+    fun cancelAssistantWait(name: String) {
+        update { it.withoutAssistantRequest(name) }
+        note("Attente de l'assistant annulée : $name")
+    }
+
+    /**
+     * Accord de lecture Drive (`drive.readonly`), demandé en autorisation incrémentale. Vrai s'il est donné ; sinon l'écran d'accord est
+     * émis et [resume] reprendra l'action, ou l'erreur est notée.
+     */
+    private suspend fun authorizeReadonlyOrAsk(resume: () -> Unit): Boolean {
+        val state = attempt { auth.authorizeReadonly() }.getOrElse { e ->
+            journal.error(Source.DRIVE, "accord Google (lecture) : ${reasonOf(e)}")
+            say(if (e is TimeoutException) reasonOf(e) else DriveClient.RENEW_MESSAGE)
+            return false
+        }
+        return when (state) {
+            is AuthState.Granted -> true
+            is AuthState.NeedsUser -> {
+                afterGoogle = resume
+                ask(UiRequest.GoogleConsent(state.intent))
+                false
+            }
+        }
+    }
+
     /**
      * Lance la transcription de [names] (null : tout ce qui est éligible). La planification WorkManager est confirmée avant
      * la tâche durable et le service ; la boucle interactive suit ensuite les tâches jusqu'à leur fin ou leur suspension.
@@ -1067,6 +1134,7 @@ class AppModel(
         } finally {
             jobs.end()
             liveFlow.update { it.copy(sending = false, send = null, sendName = null, sendNames = emptySet()) }
+            assistantAfterSend?.also { assistantAfterSend = null }?.let { (name, assistant) -> launchAssistant(name, assistant, afterUpload = true) }
         }
     }
 
