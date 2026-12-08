@@ -1,6 +1,6 @@
 # Dictée : spécification du produit
 
-Statut : ce document décrit la version 0.14.0. Les assistants Claude et Gemini remplacent entièrement l'ancien circuit de transcription et de synthèse par serveur. La recette sur appareil, la vérification Drive réelle et celle de l'APK signé restent à faire, ainsi que la recette matérielle des réglages du boîtier.
+Statut : ce document décrit la version 0.14.1. Les assistants Claude et Gemini remplacent entièrement l'ancien circuit de transcription et de synthèse par serveur. La recette sur appareil, la vérification Drive réelle et celle de l'APK signé restent à faire, ainsi que la recette matérielle des réglages du boîtier.
 
 Le protocole Bluetooth du MECHEN V05 est décrit dans [`protocole-v05.md`](protocole-v05.md).
 
@@ -80,6 +80,7 @@ L'app garde une seule activité. Le passage d'un écran à l'autre suit une pile
 - Hors ligne ou sans lecture fraîche sur la liaison courante, la rubrique indique « Dernières valeurs lues » : les valeurs affichées sont la dernière lecture enregistrée, pas une lecture fraîche. Sans aucune lecture, elle affiche « Non lu » plutôt qu'une valeur inventée. L'app ne change aucune valeur au démarrage ou à l'ouverture des réglages. Le support USB et le gain restent hors périmètre : l'app ne les affiche ni ne les règle.
 - Stockage : « Changer » ouvre le sélecteur de dossiers. Le changement est refusé pendant un transfert, avec le message « Attends la fin du transfert pour changer de dossier. ».
 - Google Drive : l'interrupteur « Envoyer vers Drive » demande aussitôt l'accord de Google. Une fois activé, la section affiche le compte et l'entrée « Dossier ». « Déconnecter » révoque l'accès de l'app avec `AuthorizationClient.revokeAccess`, en utilisant l'adresse du compte lue par `about.get`, puis désactive l'envoi. Désactiver l'envoi efface les erreurs d'envoi.
+- Sous Google Drive, la ligne repliable « Diagnostic Google » affiche le nom de paquet de l'app installée, l'empreinte SHA-1 du certificat qui signe l'APK installé (lue à l'exécution, au format `AA:BB:…`) et le dernier refus d'autorisation avec sa date, ou « aucune » (gardé en mémoire, perdu à la fermeture de l'app). « Copier » copie le nom de paquet et l'empreinte. Une phrase rappelle que ces deux valeurs doivent être celles de l'identifiant OAuth Android dans Google Cloud.
 - Apparence : « Clair », « Sombre » ou « Système ».
 - À propos ouvre le journal et affiche la version installée.
 
@@ -195,6 +196,7 @@ Niveau téléphone :
 ## Envoi vers Google Drive
 
 - Le droit de base est `drive.file`. Le droit `drive.readonly` s'ajoute par autorisation incrémentale au premier « Traiter avec… » ou « Vérifier maintenant » ; un refus n'affecte pas le reste. L'app demande un jeton avant chaque requête Drive. Sur une erreur 401, elle efface le jeton en cache (`clearToken`), en redemande un et refait l'appel une seule fois. Les délais sont de 30 secondes pour la connexion et de 120 secondes pour la lecture.
+- Un refus de l'autorisation (écran Google fermé, erreur de Google Play Services, accès accordé sans jeton ou sans la portée demandée) donne un message court en français : écran fermé, code 10 `DEVELOPER_ERROR` (l'identifiant OAuth Android ne correspond pas au nom de paquet ou à l'empreinte SHA-1), codes 16 et 12501 (annulée), code 7 (pas de réseau), tout autre code avec son numéro et son nom, ou portée non accordée avec son nom. Le journal (source DRIVE) garde le message, le code, le nom du statut et la portée demandée (`drive.file` ou `drive.readonly`), jamais un jeton ni une adresse e-mail. Les erreurs levées avant l'écran Google reçoivent le même traitement.
 - Dossier par défaut : quand Drive est activé sans dossier choisi, l'app cherche « Dictée » parmi les dossiers connus, puis dans Drive (requête sur le nom, limitée par Google aux dossiers accessibles à l'app). Sans résultat, elle crée « Dictée » à la racine. Ce choix se fait au premier envoi.
 - Liste et fiche ouvrent le même dialogue : « MP3 + VTT + MD » ou « VTT + MD », avec le compte, le dossier, le nombre d'enregistrements et les documents manquants. Le dernier choix confirmé est conservé dans `state.json` ; annuler ne change pas ce choix et ne lance aucun envoi. Les anciens états migrent avec le choix « MP3 + VTT + MD » et sans preuve d'envoi. La sélection explicite et l'action secondaire d'une fiche terminée permettent de changer de choix. Les reprises repassent par le dialogue.
 - Les entrées Drive accessibles à l'application sont lues page par page avec leur identifiant. Le droit `drive.file` ne donne pas une vue générale du Drive : un fichier existant mais non visible à l'application peut ne pas être détecté. Un MP3 existant n'est jamais remplacé ; son ancien nom sans préfixe (`<nom>.mp3`) compte aussi. Un MP3, VTT ou MD reconnu présent seulement dans Drive crée une ligne dans la liste.
@@ -246,7 +248,7 @@ Le nommage remplace les étiquettes des locuteurs, c'est-à-dire la valeur des b
 - Chaque ligne a la forme `HH:mm:ss SOURCE message`.
 - Le journal note les lancements d'assistant, les envois de MP3, les récupérations de VTT et de MD, les écritures sur le téléphone, les échecs et les abandons de la migration, sans contenu de fichier.
 - La source ASSISTANT note l'assistant et le nom du fichier, jamais le contenu du message ni des documents.
-- Les requêtes Drive sont journalisées sans en-têtes ni corps : méthode, chemin, statut, durée et taille.
+- Les requêtes Drive sont journalisées sans en-têtes ni corps : méthode, chemin, statut, durée et taille. Un refus d'autorisation Google est journalisé en erreur, avec son code, le nom du statut et la portée.
 - Les trames Bluetooth sont journalisées en hexadécimal, précédées de TX ou RX.
 
 ## Erreurs et reprise
@@ -283,6 +285,7 @@ Le nommage remplace les étiquettes des locuteurs, c'est-à-dire la valeur des b
 | `FetchSchedule.kt` | Règle du travail périodique de récupération (attente ouverte, 2 heures) |
 | `RecordingSubject.kt` | Sujet d'un enregistrement tiré du titre `# …` du MD |
 | `LegacyCleanup.kt`, `TreatmentForm.kt`, `SpeakerRenamer.kt` | Nettoyage de l'ancien circuit au passage à la version 11, formulaire du glossaire et du prompt, réécriture groupée du VTT |
+| `GoogleDiagnostic.kt` | Messages des refus d'autorisation Google, ligne de journal, format de l'empreinte SHA-1 |
 | `Journal.kt` | Journal sur huit heures et ses filtres |
 | `LocalState.kt` | Lecture, écriture et reprise de `state.json` |
 | `SpeakerNames.kt`, `SpeakerRenamePresentation.kt` | Étiquettes, réécriture du VTT, carnet des noms et textes du renommage groupé |
@@ -295,7 +298,7 @@ Le nommage remplace les étiquettes des locuteurs, c'est-à-dire la valeur des b
 |---|---|
 | `BleLink.kt`, `BoxConnection.kt` | Liaison Bluetooth, recherche et connexion au boîtier |
 | `PhoneFolder.kt`, `PhoneStore.kt` | Accès au dossier du téléphone par le Storage Access Framework |
-| `GoogleAuth.kt` | Autorisation Google, jeton et révocation |
+| `GoogleAuth.kt` | Autorisation Google, jeton, révocation et lecture détaillée du résultat de l'écran d'accord |
 | `WorkService.kt`, `AssistantFetchWorker.kt`, `AssistantNotifier.kt` | Service de premier plan, travail périodique de récupération des fichiers de l'assistant, notification « Transcription et synthèse prêtes » |
 | `ui/AssistantHelpSheet.kt`, `ui/AssistantsSection.kt` | Feuille « Comment ça marche » et éditeurs des six messages |
 | `AssistantIntents.kt` | Presse-papiers et ouverture de Chrome |
@@ -342,7 +345,8 @@ La police d'interface est Figtree (graisses 400, 500, 600 et 700, en police vari
 5. Les tokens de `Tokens.kt` correspondent à la copie de `tokens.json`.
 6. Le décodage de `0x05` rejette les longueurs invalides, les valeurs inconnues restent identifiables, les commandes des trois réglages sont relues avant confirmation et aucun rejeu n'est conservé après une coupure.
 7. Les six modèles se rendent sans variable résiduelle, l'adresse est encodée en UTF-8 par pourcent et limitée à 8 000 caractères, le plan du parcours (étapes, refus, lot), la récupération avec ou sans remplacement du MD, le sujet tiré du titre, la règle du travail périodique et la migration de `state.json` sont couverts.
-8. L'APK se compile et le lint passe.
+8. Les codes d'erreur Google donnent leur message, la ligne de journal du refus ne contient ni jeton ni adresse, et l'empreinte SHA-1 est formatée en paires hexadécimales séparées par deux-points.
+9. L'APK se compile et le lint passe.
 
 ### Sur un téléphone
 

@@ -12,7 +12,7 @@ L'application réunit les enregistrements du boîtier, du téléphone et de Driv
 
 ## État
 
-La version actuelle est la 0.14.0. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
+La version actuelle est la 0.14.1. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
 
 ## Matériel
 
@@ -58,6 +58,8 @@ L'envoi vers Drive demande un identifiant OAuth que la personne qui compile l'ap
 2. Activer l'API Google Drive dans ce projet. Le bouton « Autre dossier… » demande aussi l'API Google Picker.
 3. Configurer l'écran de consentement OAuth.
 4. Créer un identifiant OAuth de type Android avec le nom de paquet `top.supergeoff.dictee` et l'empreinte SHA-1 de la clé qui signe l'APK.
+
+Si l'envoi vers Drive affiche une erreur d'autorisation, ouvrir Réglages > Stockage et Google Drive > Diagnostic Google : l'écran donne le nom de paquet et l'empreinte SHA-1 de l'APK installé, ainsi que le dernier refus. Ces deux valeurs doivent être celles de l'identifiant OAuth Android. Le journal (filtre Drive) détaille le code d'erreur.
 
 Le traitement par assistant demande le droit `drive.readonly`, un droit restreint, sans pour autant imposer de vérification pour un usage personnel. La marche à suivre :
 

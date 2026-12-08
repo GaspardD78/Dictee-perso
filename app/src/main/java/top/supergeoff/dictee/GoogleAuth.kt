@@ -1,12 +1,15 @@
 package top.supergeoff.dictee
 
 import android.accounts.Account
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.auth.api.identity.RevokeAccessRequest
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
@@ -57,13 +60,28 @@ class GoogleAuth(context: Context) {
         return AuthState.Granted
     }
 
-    /** Lit le retour de l'écran d'accord. Faux si Google n'a pas donné de jeton. */
-    fun granted(data: Intent?): Boolean =
-        try {
-            client.getAuthorizationResultFromIntent(data).accessToken != null
-        } catch (e: Exception) {
-            false
+    /**
+     * Lit le retour de l'écran d'accord pour la portée [scope] : accordé, ou refus détaillé. Rien du jeton ne sort de cette fonction.
+     * Sans données et avec un code annulé, l'utilisateur a fermé l'écran.
+     */
+    fun result(resultCode: Int, data: Intent?, scope: String): GoogleResult {
+        if (data == null) {
+            return GoogleResult.Refused(if (resultCode == Activity.RESULT_CANCELED) GoogleDiagnostic.closed() else GoogleDiagnostic.notGranted(scope))
         }
+        return try {
+            val result = client.getAuthorizationResultFromIntent(data)
+            if (result.accessToken != null && scope in result.grantedScopes) GoogleResult.Granted
+            else GoogleResult.Refused(GoogleDiagnostic.notGranted(scope))
+        } catch (e: Exception) {
+            GoogleResult.Refused(describe(e) ?: GoogleDiagnostic.notGranted(scope))
+        }
+    }
+
+    /** Refus détaillé d'une erreur de Google (`ApiException`, directe ou en cause), ou null pour une autre erreur. */
+    fun describe(e: Throwable): GoogleDenied? {
+        val api = generateSequence(e) { it.cause }.filterIsInstance<ApiException>().firstOrNull() ?: return null
+        return GoogleDiagnostic.fromStatus(api.statusCode, CommonStatusCodes.getStatusCodeString(api.statusCode))
+    }
 
     /**
      * Source de jetons pour [DriveClient]. À appeler hors du fil principal : chaque demande attend la réponse de Google,
