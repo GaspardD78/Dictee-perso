@@ -17,23 +17,23 @@ class RecordingListPresentationTest {
         val local = LocalState(driveEnabled = true, driveAccount = "account", chosenFolderId = "folder", driveReceipts = receipts)
         fun listing(files: List<DriveFile>) = DriveListing(files.associate { it.name to it.size }, files)
         val ui = UiState(local = local, drive = listing(entries), documentHashes = hashes)
-        assertEquals("MD", recordingListPresentation(all, ui.copy(local = local.copy(driveReceipts = emptyList()))).badge)
+        assertEquals("Synthèse", recordingListPresentation(all, ui.copy(local = local.copy(driveReceipts = emptyList()))).badge)
         val docsOnly = ui.copy(local = local.copy(driveSendChoice = DriveSendChoice.DOCUMENTS_ONLY), drive = listing(entries.filterNot { it.name.endsWith(".mp3") }))
         assertEquals("Sur Drive", recordingListPresentation(all, docsOnly).badge)
         val changed = hashes + (all.phoneFiles.getValue(FileKind.VTT).fileName to "changed")
-        assertEquals("MD", recordingListPresentation(all, ui.copy(documentHashes = changed)).badge)
+        assertEquals("Synthèse", recordingListPresentation(all, ui.copy(documentHashes = changed)).badge)
     }
 
 
     @Test fun listBadgeUsesPipeline() {
         val cases = listOf(
             recording(FileKind.MP3) to "MP3",
-            recording(FileKind.MP3, FileKind.VTT) to "VTT",
-            recording(FileKind.MP3, FileKind.VTT, FileKind.MD) to "MD",
+            recording(FileKind.MP3, FileKind.VTT) to "Transcription",
+            recording(FileKind.MP3, FileKind.VTT, FileKind.MD) to "Synthèse",
         )
         cases.forEach { (r, expected) -> assertEquals(expected, recordingListPresentation(r, UiState()).badge) }
         val all = recording(FileKind.MP3, FileKind.VTT, FileKind.MD)
         val drive = DriveListing(all.phoneFiles.values.associate { it.fileName to it.size })
-        assertEquals("MD", recordingListPresentation(all, UiState(local = LocalState(driveEnabled = true), drive = drive)).badge)
+        assertEquals("Synthèse", recordingListPresentation(all, UiState(local = LocalState(driveEnabled = true), drive = drive)).badge)
     }
 }

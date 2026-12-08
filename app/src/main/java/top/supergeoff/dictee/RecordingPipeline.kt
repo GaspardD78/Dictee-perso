@@ -100,8 +100,8 @@ object RecordingPipeline {
             drive.status == PipelineStatus.RUNNING -> "Envoi…"
             assistantWaitLabel != null && (!hasVtt || !hasMd) -> assistantWaitLabel
             drive.status == PipelineStatus.DONE && md.status == PipelineStatus.DONE && vtt.status == PipelineStatus.DONE -> "Sur Drive"
-            md.status == PipelineStatus.DONE -> "MD"
-            vtt.status == PipelineStatus.DONE -> "VTT"
+            md.status == PipelineStatus.DONE -> "Synthèse"
+            vtt.status == PipelineStatus.DONE -> "Transcription"
             phone.status == PipelineStatus.DONE -> "MP3"
             r.onBox -> "Sur le boîtier"
             else -> "Absent"

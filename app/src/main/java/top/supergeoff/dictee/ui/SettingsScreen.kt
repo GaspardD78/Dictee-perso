@@ -434,7 +434,7 @@ private fun SpeakerBook(book: List<SpeakerName>, onRename: (String, String) -> U
             title = "Supprimer « ${speaker.name} » ?", confirm = "Supprimer", destructive = true,
             onConfirm = { removing = null; onRemove(speaker.name) }, onDismiss = { removing = null },
         ) {
-            Text("Le nom disparaît du carnet. Les VTT et MD déjà nommés ne changent pas.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Le nom disparaît du carnet. Les transcriptions déjà nommées ne changent pas.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         }
     }
 }

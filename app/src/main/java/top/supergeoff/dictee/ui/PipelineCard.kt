@@ -37,8 +37,8 @@ import top.supergeoff.dictee.PipelineStatus
 
 internal fun PipelineStage.title(): String = when (this) {
     PipelineStage.PHONE -> "Téléphone"
-    PipelineStage.VTT -> "VTT"
-    PipelineStage.MD -> "MD"
+    PipelineStage.VTT -> "Transcription"
+    PipelineStage.MD -> "Synthèse"
     PipelineStage.DRIVE -> "Drive"
 }
 

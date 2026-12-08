@@ -95,13 +95,13 @@ object AssistantFetch {
         val copied = outcome.fetched.map { it.kind }
         if (copied.isNotEmpty()) {
             parts += when {
-                copied.size == 2 -> "VTT et MD copiés depuis Drive."
-                else -> "${copied.single().label()} copié depuis Drive."
+                copied.size == 2 -> "Transcription et synthèse copiées depuis Drive."
+                else -> "${copied.single().label()} copiée depuis Drive."
             }
         }
         outcome.rejected.forEach {
-            parts += if (it.kind == FileKind.VTT) "Le VTT de l'assistant est invalide : ${it.reason} Il n'a pas été copié."
-            else "Le MD de l'assistant n'a pas été copié : ${it.reason}"
+            parts += if (it.kind == FileKind.VTT) "La transcription de l'assistant est invalide : ${it.reason} Elle n'a pas été copiée."
+            else "La synthèse de l'assistant n'a pas été copiée : ${it.reason}"
         }
         outcome.failures.firstOrNull()?.let { parts += "Récupération impossible : $it" }
         if (parts.isNotEmpty()) return parts.joinToString(" ")
@@ -111,13 +111,13 @@ object AssistantFetch {
             FetchAction.UNSUPPORTED in actions ->
                 "Un fichier de l'assistant est un Google Document converti. Demande-lui de le déposer en texte, sans conversion."
             FetchAction.EMPTY in actions -> "Un fichier de l'assistant est encore vide."
-            actions.all { it == FetchAction.SKIP_LOCAL } -> "Le VTT et le MD sont déjà sur le téléphone."
+            actions.all { it == FetchAction.SKIP_LOCAL } -> "La transcription et la synthèse sont déjà sur le téléphone."
             actions.all { it == FetchAction.MISSING || it == FetchAction.SKIP_LOCAL } -> "Aucun fichier de l'assistant sur Drive pour l'instant."
             else -> "Aucun nouveau fichier à copier."
         }
     }
 
-    private fun FileKind.label() = if (this == FileKind.VTT) "VTT" else "MD"
+    private fun FileKind.label() = if (this == FileKind.VTT) "Transcription" else "Synthèse"
 
     /** Enregistre le résultat : documents et preuves d'envoi, raisons des refus, et fin de l'attente quand VTT et MD sont tous deux sur le téléphone. */
     fun apply(local: LocalState, recording: Recording, request: AssistantRequest?, outcome: FetchOutcome, destination: DriveDestination): LocalState {

@@ -154,15 +154,15 @@ class AssistantFetchTest {
     private fun fetched(vararg kinds: FileKind) = FetchOutcome(kinds.map { FetchedFile(it, "x.${it.ext}", "id", "h") }, emptyList(), emptyList())
 
     @Test fun summaryNamesWhatWasCopied() {
-        assertEquals("VTT et MD copiés depuis Drive.", AssistantFetch.summary(items(FetchAction.DOWNLOAD, FetchAction.DOWNLOAD), fetched(FileKind.VTT, FileKind.MD)))
-        assertEquals("MD copié depuis Drive.", AssistantFetch.summary(items(FetchAction.SKIP_LOCAL, FetchAction.DOWNLOAD), fetched(FileKind.MD)))
-        assertEquals("VTT copié depuis Drive.", AssistantFetch.summary(items(FetchAction.DOWNLOAD, FetchAction.MISSING), fetched(FileKind.VTT)))
+        assertEquals("Transcription et synthèse copiées depuis Drive.", AssistantFetch.summary(items(FetchAction.DOWNLOAD, FetchAction.DOWNLOAD), fetched(FileKind.VTT, FileKind.MD)))
+        assertEquals("Synthèse copiée depuis Drive.", AssistantFetch.summary(items(FetchAction.SKIP_LOCAL, FetchAction.DOWNLOAD), fetched(FileKind.MD)))
+        assertEquals("Transcription copiée depuis Drive.", AssistantFetch.summary(items(FetchAction.DOWNLOAD, FetchAction.MISSING), fetched(FileKind.VTT)))
     }
 
     @Test fun summaryGivesTheReasonOfAnInvalidVttAndStillReportsTheMd() {
         val rejected = FetchRejection(FileKind.VTT, DriveFile("v", vttName, 3), "En-tête WEBVTT absent.")
         val outcome = FetchOutcome(listOf(FetchedFile(FileKind.MD, mdName, "m", "h")), listOf(rejected), emptyList())
-        assertEquals("MD copié depuis Drive. Le VTT de l'assistant est invalide : En-tête WEBVTT absent. Il n'a pas été copié.",
+        assertEquals("Synthèse copiée depuis Drive. La transcription de l'assistant est invalide : En-tête WEBVTT absent. Elle n'a pas été copiée.",
             AssistantFetch.summary(items(FetchAction.DOWNLOAD, FetchAction.DOWNLOAD), outcome))
     }
 
@@ -174,7 +174,7 @@ class AssistantFetchTest {
 
     @Test fun summaryExplainsWhyNothingWasCopied() {
         assertEquals("Aucun fichier de l'assistant sur Drive pour l'instant.", AssistantFetch.summary(items(FetchAction.MISSING, FetchAction.MISSING), nothing))
-        assertEquals("Le VTT et le MD sont déjà sur le téléphone.", AssistantFetch.summary(items(FetchAction.SKIP_LOCAL, FetchAction.SKIP_LOCAL), nothing))
+        assertEquals("La transcription et la synthèse sont déjà sur le téléphone.", AssistantFetch.summary(items(FetchAction.SKIP_LOCAL, FetchAction.SKIP_LOCAL), nothing))
         assertEquals("Plusieurs fichiers portent le même nom dans le dossier Drive.", AssistantFetch.summary(items(FetchAction.CONFLICT, FetchAction.MISSING), nothing))
         assertEquals("Un fichier de l'assistant est un Google Document converti. Demande-lui de le déposer en texte, sans conversion.",
             AssistantFetch.summary(items(FetchAction.MISSING, FetchAction.UNSUPPORTED), nothing))
