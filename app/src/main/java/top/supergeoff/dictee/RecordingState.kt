@@ -21,8 +21,14 @@ sealed class DisplayState(val label: String) {
     data object OnBox : DisplayState("Sur le boîtier")
 }
 
-/** Traitements en cours : le nom en cours de récupération avec son avancement, et le nom en cours d'envoi. */
-data class Busy(val recovering: String? = null, val recoveringPercent: Int = 0, val sending: String? = null)
+/**
+ * Traitements en cours : le nom en cours de récupération avec son avancement, le nom en cours d'envoi, et l'étape du parcours
+ * « Traiter avec… » de chaque enregistrement concerné.
+ */
+data class Busy(
+    val recovering: String? = null, val recoveringPercent: Int = 0, val sending: String? = null,
+    val treating: Map<String, FlowStep> = emptyMap(),
+)
 
 /** Enregistrement de la liste réunie. [phoneFiles] suit l'ordre des formats : MP3, VTT, MD. */
 data class Recording(

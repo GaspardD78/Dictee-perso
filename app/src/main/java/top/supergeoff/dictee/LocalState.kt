@@ -68,6 +68,10 @@ data class LocalState(
     val assistantTemplates: AssistantTemplates = AssistantTemplates(),
     /** Traitements lancés dans Chrome et pas encore terminés, au plus un par enregistrement. Ce n'est pas la file serveur. */
     val assistantRequests: List<AssistantRequest> = emptyList(),
+    /** Assistant du bouton « Traiter », celui des gestes et du toast « Refaire la synthèse ». */
+    val defaultAssistant: Assistant = Assistant.CLAUDE,
+    /** La feuille « Comment ça marche » ne s'ouvre plus d'elle-même avant le premier lancement. */
+    val assistantHelpSeen: Boolean = false,
     /** VTT et MD copiés depuis Drive, avec l'assistant qui les a demandés quand l'appli le sait. */
     val fetchedDocuments: List<FetchedDocument> = emptyList(),
     /** Fichier de l'assistant refusé à la récupération, avec la raison affichée sur la fiche. */
@@ -93,8 +97,10 @@ data class LocalState(
     /** Ferme les attentes dont l'enregistrement a désormais son VTT et son MD sur le téléphone, quelle qu'en soit la provenance. */
     fun withoutCompletedAssistantRequests(recordings: List<Recording>): LocalState {
         val done = recordings.filter { FileKind.VTT in it.phoneFiles && FileKind.MD in it.phoneFiles }.map { it.name }.toSet()
-        return if (assistantRequests.none { it.recordingName in done }) this
-        else copy(assistantRequests = assistantRequests.filterNot { it.recordingName in done })
+        // Une demande « Refaire la synthèse » part d'un VTT et d'un MD déjà présents : elle se ferme à l'arrivée du nouveau MD.
+        fun closed(request: AssistantRequest) = request.recordingName in done && request.replaceMd == null
+        return if (assistantRequests.none(::closed)) this
+        else copy(assistantRequests = assistantRequests.filterNot(::closed))
     }
 
     /** Retire l'attente et le problème d'un enregistrement. Les documents déjà récupérés restent : ils décrivent des fichiers locaux. */
@@ -233,13 +239,22 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             .put("speakerNames", JSONArray().apply {
                 state.speakerNames.forEach { put(JSONObject().put("name", it.name).put("lastUsedAt", it.lastUsedAt)) }
             })
+            .put("defaultAssistant", state.defaultAssistant.name)
+            .put("assistantHelpSeen", state.assistantHelpSeen)
             .put("assistantTemplates", JSONObject()
                 .put("claude", state.assistantTemplates.claude ?: JSONObject.NULL)
-                .put("gemini", state.assistantTemplates.gemini ?: JSONObject.NULL))
+                .put("gemini", state.assistantTemplates.gemini ?: JSONObject.NULL)
+                .put("claudeSummary", state.assistantTemplates.claudeSummary ?: JSONObject.NULL)
+                .put("geminiSummary", state.assistantTemplates.geminiSummary ?: JSONObject.NULL)
+                .put("claudeBatch", state.assistantTemplates.claudeBatch ?: JSONObject.NULL)
+                .put("geminiBatch", state.assistantTemplates.geminiBatch ?: JSONObject.NULL))
             .put("assistantRequests", JSONArray().apply {
                 state.assistantRequests.forEach {
                     put(JSONObject().put("recordingName", it.recordingName).put("assistant", it.assistant.name)
-                        .put("requestedAtMillis", it.requestedAtMillis))
+                        .put("requestedAtMillis", it.requestedAtMillis)
+                        .put("replaceMd", it.replaceMd?.let { refs ->
+                            JSONArray().apply { refs.forEach { ref -> put(JSONObject().put("id", ref.id).put("md5Checksum", ref.md5Checksum ?: JSONObject.NULL)) } }
+                        } ?: JSONObject.NULL))
                 }
             })
             .put("fetchedDocuments", JSONArray().apply {
@@ -293,6 +308,10 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             speakerNames = if (version >= 9) json.arrayOrNull("speakerNames")?.let { readSpeakerNames(it) }.orEmpty()
             else emptyList(),
             assistantTemplates = if (version >= 10) readAssistantTemplates(json.getJSONObject("assistantTemplates")) else AssistantTemplates(),
+            defaultAssistant = json.stringOrNull("defaultAssistant")?.let { name ->
+                Assistant.entries.firstOrNull { it.name == name } ?: throw JSONException("Assistant par défaut inconnu : $name")
+            } ?: Assistant.CLAUDE,
+            assistantHelpSeen = json.booleanOr("assistantHelpSeen", false),
             assistantRequests = if (version >= 10) json.getJSONArray("assistantRequests").let { readAssistantRequests(it) } else emptyList(),
             fetchedDocuments = if (version >= 10) json.getJSONArray("fetchedDocuments").let { readFetchedDocuments(it) } else emptyList(),
             assistantIssues = if (version >= 10) json.getJSONArray("assistantIssues").let { readAssistantIssues(it) } else emptyList(),
@@ -326,7 +345,14 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
         return if (value == JSONObject.NULL) null else value as? String ?: throw JSONException("Modèle d'assistant invalide : $key")
     }
 
-    private fun readAssistantTemplates(o: JSONObject) = AssistantTemplates(readTemplate(o, "claude"), readTemplate(o, "gemini"))
+    /** Les modèles complets existent depuis la version 10 ; les variantes « synthèse seule » et « lot » sont facultatives. */
+    private fun readAssistantTemplates(o: JSONObject) = AssistantTemplates(
+        claude = readTemplate(o, "claude"), gemini = readTemplate(o, "gemini"),
+        claudeSummary = readOptionalTemplate(o, "claudeSummary"), geminiSummary = readOptionalTemplate(o, "geminiSummary"),
+        claudeBatch = readOptionalTemplate(o, "claudeBatch"), geminiBatch = readOptionalTemplate(o, "geminiBatch"),
+    )
+
+    private fun readOptionalTemplate(o: JSONObject, key: String): String? = if (o.has(key)) readTemplate(o, key) else null
 
     private fun <E : Enum<E>> enumNamed(values: Array<E>, name: String, what: String): E =
         values.firstOrNull { it.name == name } ?: throw JSONException("$what inconnu : $name")
@@ -334,7 +360,9 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
     private fun readAssistantRequests(array: JSONArray): List<AssistantRequest> = List(array.length()) { i ->
         val o = array.getJSONObject(i)
         AssistantRequest(o.getString("recordingName"), enumNamed(Assistant.entries.toTypedArray(), o.getString("assistant"), "Assistant"),
-            o.getLong("requestedAtMillis"))
+            o.getLong("requestedAtMillis"), o.arrayOrNull("replaceMd")?.let { refs ->
+                List(refs.length()) { j -> refs.getJSONObject(j).let { DriveFileRef(it.getString("id"), it.stringOrNull("md5Checksum")) } }
+            })
     }
 
     private fun readFetchedDocuments(array: JSONArray): List<FetchedDocument> = List(array.length()) { i ->

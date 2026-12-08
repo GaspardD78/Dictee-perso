@@ -28,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -119,8 +120,10 @@ fun RecordingsScreen(ui: UiState, model: AppModel, onOpen: (name: String) -> Uni
     val snackbarHost = remember { SnackbarHostState() }
     LaunchedEffect(ui.notice) {
         val notice = ui.notice ?: return@LaunchedEffect
-        snackbarHost.showSnackbar(notice)
+        val action = ui.noticeAction
+        val result = snackbarHost.showSnackbar(notice, actionLabel = action?.label)
         model.dismissNotice()
+        if (result == SnackbarResult.ActionPerformed && action != null) model.treat(listOf(action.recordingName), action.assistant, redoSummary = true)
     }
     ui.deletionRequest?.let { plan ->
         UnifiedDeletionDialog(plan, ui.deleting, onConfirm = {
@@ -262,7 +265,7 @@ private fun DayGroup(
                     SwipeableRecording(
                         enabled = checked == null,
                         onDelete = { model.requestDeletion(DeletionMode.EVERYWHERE, setOf(recording.name)) },
-                        onProcess = { model.processOne(recording.name) },
+                        onProcess = { model.treat(listOf(recording.name)) },
                     ) {
                         RecordingRow(
                             recording = recording,
@@ -422,6 +425,8 @@ private fun ActionBar(ui: UiState, model: AppModel, checked: Set<String>?, onDon
         driveEnabled = ui.local.driveEnabled,
         onRecover = { model.recover(recoverNames); onDone() },
         onSend = { model.send(sendNames, onDone) },
+        treatText = "Traiter (${checked.size})",
+        onTreat = { model.treat(ui.recordings.map { it.name }.filter { it in checked }); onDone() },
         deletion = { SelectionDeletionButtons(ui, checked, model) },
     )
 }
@@ -468,9 +473,11 @@ internal fun ActionBarButtons(
     sendText: String, sendEnabled: Boolean, driveEnabled: Boolean,
     onRecover: () -> Unit, onSend: () -> Unit,
     deletion: (@Composable RowScope.() -> Unit)? = null,
+    treatText: String? = null, onTreat: () -> Unit = {},
 ) {
     BottomBar(deletion) {
-        ActionBarButton(recoverText, primary = true, enabled = recoverEnabled, modifier = Modifier.weight(1f), onClick = onRecover)
+        if (treatText != null) ActionBarButton(treatText, primary = true, enabled = true, modifier = Modifier.weight(1f), onClick = onTreat)
+        ActionBarButton(recoverText, primary = treatText == null, enabled = recoverEnabled, modifier = Modifier.weight(1f), onClick = onRecover)
         if (driveEnabled) {
             ActionBarButton(sendText, primary = false, enabled = sendEnabled, modifier = Modifier.weight(1f), onClick = onSend)
         }

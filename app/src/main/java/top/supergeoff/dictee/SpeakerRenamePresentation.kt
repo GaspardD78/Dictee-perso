@@ -2,7 +2,7 @@ package top.supergeoff.dictee
 
 /** Texte du toast après un renommage groupé : la confirmation, ou la raison du refus. */
 internal fun speakerRenameMessage(result: SpeakerRenameResult): String = when (result) {
-    SpeakerRenameResult.Done -> "Noms des locuteurs mis à jour."
+    SpeakerRenameResult.Done -> "Locuteurs renommés."
     is SpeakerRenameResult.Refused -> result.reason
 }
 

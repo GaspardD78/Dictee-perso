@@ -13,7 +13,7 @@ class SpeakerRenamePresentationTest {
     private val labels = listOf(a, b, c)
 
     @Test fun `le message confirme la mise à jour ou donne la raison du refus`() {
-        assertEquals("Noms des locuteurs mis à jour.", speakerRenameMessage(SpeakerRenameResult.Done))
+        assertEquals("Locuteurs renommés.", speakerRenameMessage(SpeakerRenameResult.Done))
         assertEquals("Aucun nom modifié.", speakerRenameMessage(SpeakerRenameResult.Refused("Aucun nom modifié.")))
     }
 

@@ -19,12 +19,13 @@ class AssistantPipelineTest {
 
     @Test fun twoLaunchButtonsAppearWhenTheVttOrTheMdIsMissing() {
         val actions = calc(input()).assistantActions
-        assertEquals(listOf(PipelineAction.LAUNCH_CLAUDE, PipelineAction.LAUNCH_GEMINI), actions.map { it.action })
-        assertEquals(listOf("Traiter avec Claude", "Traiter avec Gemini"), actions.map { it.label })
-        assertTrue(actions.all { it.enabled && it.secondary })
-        assertEquals(listOf(PipelineAction.LAUNCH_CLAUDE, PipelineAction.LAUNCH_GEMINI),
+        assertEquals(listOf(PipelineAction.TREAT_DEFAULT, PipelineAction.TREAT_OTHER), actions.map { it.action })
+        assertEquals(listOf("Traiter avec Claude", "Utiliser Gemini"), actions.map { it.label })
+        assertTrue(actions.all { it.enabled })
+        assertEquals(listOf(false, true), actions.map { it.secondary })
+        assertEquals(listOf(PipelineAction.TREAT_DEFAULT, PipelineAction.TREAT_OTHER),
             calc(input(recording(FileKind.MP3, FileKind.VTT))).assistantActions.map { it.action })
-        assertEquals(listOf(PipelineAction.LAUNCH_CLAUDE, PipelineAction.LAUNCH_GEMINI),
+        assertEquals(listOf(PipelineAction.TREAT_DEFAULT, PipelineAction.TREAT_OTHER),
             calc(input(recording(FileKind.MP3, FileKind.MD))).assistantActions.map { it.action })
     }
 
@@ -32,9 +33,20 @@ class AssistantPipelineTest {
         assertTrue(calc(input(recording(FileKind.MP3, FileKind.VTT, FileKind.MD))).assistantActions.isEmpty())
     }
 
-    @Test fun noLaunchButtonsWithoutDriveOrWithoutAnyMp3() {
-        assertTrue(calc(input(local = LocalState(driveEnabled = false))).assistantActions.isEmpty())
+    @Test fun theDefaultAssistantLeadsAndTheOtherIsSecondary() {
+        val actions = calc(input(local = LocalState(driveEnabled = true, defaultAssistant = Assistant.GEMINI))).assistantActions
+        assertEquals(listOf("Traiter avec Gemini", "Utiliser Claude"), actions.map { it.label })
+    }
+
+    @Test fun noLaunchButtonsWithoutAnyMp3() {
         assertTrue(calc(input(recording())).assistantActions.isEmpty())
+    }
+
+    @Test fun aRunningJourneyShowsItsStepInsteadOfButtons() {
+        val p = calc(input(busy = Busy(treating = mapOf(name to FlowStep.UPLOAD_MP3))))
+        assertTrue(p.assistantActions.isEmpty())
+        assertEquals(FlowStep.UPLOAD_MP3.label, p.treatingLabel)
+        assertEquals(FlowStep.UPLOAD_MP3.label, p.badge)
     }
 
     @Test fun anMp3OnlyOnDriveStillOffersTheButtons() {
@@ -45,8 +57,8 @@ class AssistantPipelineTest {
 
     @Test fun aWaitReplacesLaunchButtonsWithCheckAndCancel() {
         val actions = calc(input(local = waiting())).assistantActions
-        assertEquals(listOf(PipelineAction.CHECK_DRIVE, PipelineAction.CANCEL_ASSISTANT_WAIT), actions.map { it.action })
-        assertEquals(listOf("Vérifier sur Drive", "Annuler l'attente"), actions.map { it.label })
+        assertEquals(listOf(PipelineAction.CHECK_NOW, PipelineAction.CANCEL_ASSISTANT_WAIT), actions.map { it.action })
+        assertEquals(listOf("Vérifier maintenant", "Annuler l'attente"), actions.map { it.label })
         assertTrue(actions.all { it.enabled })
     }
 

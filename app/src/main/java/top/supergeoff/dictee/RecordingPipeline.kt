@@ -7,13 +7,15 @@ data class PipelineStep(val stage: PipelineStage, val status: PipelineStatus, va
 data class PipelineReason(val stage: PipelineStage, val text: String)
 enum class PipelineAction {
     RETRY_RECOVERY, RECOVER, RETRY_SEND, SEND,
-    LAUNCH_CLAUDE, LAUNCH_GEMINI, CHECK_DRIVE, CANCEL_ASSISTANT_WAIT,
+    TREAT_DEFAULT, TREAT_OTHER, CHECK_NOW, CANCEL_ASSISTANT_WAIT,
 }
 data class PipelineButton(val action: PipelineAction, val label: String, val enabled: Boolean = true, val secondary: Boolean = false)
 data class PipelinePresentation(
     val steps: List<PipelineStep>, val reason: PipelineReason?, val button: PipelineButton?, val badge: String,
-    /** Boutons du traitement par assistant, sous l'action principale : lancer Claude ou Gemini, ou vérifier et annuler pendant l'attente. */
+    /** Boutons du traitement par assistant, sous l'action principale : traiter avec l'assistant par défaut ou l'autre, ou vérifier et annuler pendant l'attente. */
     val assistantActions: List<PipelineButton> = emptyList(),
+    /** Étape en cours du parcours « Traiter » (« Récupération du MP3… »), sinon null. */
+    val treatingLabel: String? = null,
 )
 
 data class PipelineInput(
@@ -105,19 +107,22 @@ object RecordingPipeline {
             else -> "Absent"
         }
         val mp3OnDrive = input.drive?.let { Recordings.mp3InDrive(r.name, it) } == true
+        val treating = input.busy.treating[r.name]
+        val default = input.local.defaultAssistant
         val assistantActions = when {
+            treating != null -> emptyList()
             hasVtt && hasMd -> emptyList()
             assistantWait != null -> listOf(
-                button(PipelineAction.CHECK_DRIVE, "Vérifier sur Drive", secondary = true),
+                button(PipelineAction.CHECK_NOW, "Vérifier maintenant", secondary = true),
                 button(PipelineAction.CANCEL_ASSISTANT_WAIT, "Annuler l'attente", secondary = true),
             )
-            !input.local.driveEnabled || !(hasMp3 || mp3OnDrive) -> emptyList()
+            !(hasMp3 || mp3OnDrive || r.onBox) -> emptyList()
             else -> listOf(
-                button(PipelineAction.LAUNCH_CLAUDE, "Traiter avec Claude", secondary = true),
-                button(PipelineAction.LAUNCH_GEMINI, "Traiter avec Gemini", secondary = true),
+                button(PipelineAction.TREAT_DEFAULT, "Traiter avec ${default.label}"),
+                button(PipelineAction.TREAT_OTHER, "Utiliser ${default.other.label}", secondary = true),
             )
         }
-        return PipelinePresentation(steps, reason, button, badge, assistantActions)
+        return PipelinePresentation(steps, reason, button, if (treating != null) treating.label else badge, assistantActions, treating?.label)
     }
 
     private fun step(stage: PipelineStage, status: PipelineStatus, label: String, reason: String? = null) = PipelineStep(stage, status, label, reason)

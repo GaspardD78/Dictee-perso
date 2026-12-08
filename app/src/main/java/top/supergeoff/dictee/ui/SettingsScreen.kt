@@ -57,6 +57,7 @@ import top.supergeoff.dictee.BoxSetting
 import top.supergeoff.dictee.BuildConfig
 import top.supergeoff.dictee.DriveClient
 import top.supergeoff.dictee.Assistant
+import top.supergeoff.dictee.MessageKind
 import top.supergeoff.dictee.LocalState
 import top.supergeoff.dictee.TreatmentForm
 import top.supergeoff.dictee.R
@@ -356,7 +357,7 @@ private fun TextAction(text: String, onClick: () -> Unit) {
 @Composable
 internal fun TreatmentSection(
     local: LocalState, form: TreatmentForm, onPrompt: () -> Unit,
-    onSaveTemplate: (Assistant, String) -> String?, onResetTemplate: (Assistant) -> Unit,
+    onSaveTemplate: (Assistant, MessageKind, String) -> String?, onResetTemplate: (Assistant, MessageKind) -> Unit,
     onRenameSpeaker: (String, String) -> Unit, onRemoveSpeaker: (String) -> Unit,
 ) {
     LaunchedEffect(form) { form.initialize(local) }

@@ -59,6 +59,10 @@ data class UiState(
     val drive: DriveListing? = null,      // null si Drive est désactivé ou illisible
     val busy: Busy = Busy(),
     val message: String? = null,
+    val noticeAction: NoticeAction? = null,
+    val help: HelpSheet? = null,
+    /** Vrai quand un parcours demande d'ouvrir les réglages de Drive ; l'écran le consomme avec [AppModel.dismissSettingsRequest]. */
+    val settingsRequest: Boolean = false,
 ) {
     /** Enregistrements du boîtier à récupérer. */
     val toRecover: List<Recording>
@@ -68,6 +72,18 @@ data class UiState(
     val toSend: List<Recording>
         get() = if (local.driveEnabled) Recordings.toSendCurrent(recordings, drive, local, documentHashes) else emptyList()
 }
+
+/** Action proposée avec une notice : « Refaire la synthèse avec <assistant> » après un renommage de locuteurs. */
+data class NoticeAction(val label: String, val recordingName: String, val assistant: Assistant)
+
+/**
+ * Suit une étape asynchrone du parcours : [start] quand le travail commence vraiment, [finish] quand il se termine, quelle qu'en soit
+ * l'issue (le parcours reprend alors), [resume] pour relancer le parcours après un accord Google demandé en cours d'étape.
+ */
+class StepHook(val start: () -> Unit, val finish: () -> Unit, val resume: () -> Unit)
+
+/** Feuille « Comment ça marche » : [canContinue] vrai avant un premier lancement, faux quand elle s'ouvre depuis l'icône « ? ». */
+data class HelpSheet(val canContinue: Boolean)
 
 internal fun recordingListPresentation(recording: Recording, ui: UiState): PipelinePresentation =
     RecordingPipeline.calculate(PipelineInput(recording, ui.local, ui.busy, ui.drive,
@@ -133,6 +149,10 @@ private data class Live(
     val settingBox: Boolean = false,
     val message: String? = null,
     val messagePublication: BoxReadingPublication? = null,
+    val treating: Map<String, FlowStep> = emptyMap(),
+    val noticeAction: NoticeAction? = null,
+    val help: HelpSheet? = null,
+    val settingsRequest: Boolean = false,
 )
 
 internal fun deletionProtectedNames(recoveryNames: Set<String>, sendNames: Set<String>): Set<String> = recoveryNames + sendNames
@@ -444,24 +464,27 @@ class AppModel(
 
     // --- Récupération
 
-    /** [names] nul : tout ce qui manque. */
-    fun recover(names: List<String>?) {
+    /** [names] nul : tout ce qui manque. [hook] suit l'étape « Récupération » d'un parcours « Traiter avec… ». */
+    fun recover(names: List<String>?, hook: StepHook? = null) {
         scope.launch {
             localRepository.awaitInitialized()
-            recoverReady(names)
+            recoverReady(names, hook)
         }
     }
 
-    private fun recoverReady(names: List<String>?) {
-        if (liveFlow.value.recovering) return
+    private fun recoverReady(names: List<String>?, hook: StepHook?) {
+        if (liveFlow.value.recovering) {
+            hook?.also { say("Une récupération est déjà en cours.") }
+            return
+        }
         when {
-            !hasBluetooth() -> askBluetooth { recover(names) }
-            localFlow.phoneTreeUri == null -> askPhoneFolder { recover(names) }
-            else -> scope.launch { recoverNow(names) }
+            !hasBluetooth() -> askBluetooth { recover(names, hook) }
+            localFlow.phoneTreeUri == null -> askPhoneFolder { recover(names, hook) }
+            else -> scope.launch { recoverNow(names, hook) }
         }
     }
 
-    private suspend fun recoverNow(names: List<String>?) {
+    private suspend fun recoverNow(names: List<String>?, hook: StepHook? = null) {
         val uri = localFlow.phoneTreeUri?.toUri() ?: return
         val address = localFlow.deviceAddress ?: return
         val entries = recoveryEntries(names)
@@ -476,12 +499,14 @@ class AppModel(
         }
         if (liveFlow.getAndUpdate { if (it.recovering) it else it.copy(recovering = true, recoveryNames = entries.map { entry -> entry.name }.toSet()) }.recovering) return
         jobs.begin()
+        hook?.start?.invoke()
         try {
             startWork()
             runRecovery(address, uri, entries, recoveryToken)
         } finally {
             jobs.end()
             liveFlow.update { it.copy(recovering = false, recovery = null, recoveryName = null, recoveryNames = emptySet()) }
+            hook?.finish?.invoke()
         }
     }
 
@@ -627,23 +652,11 @@ class AppModel(
         }
     }
 
-    /** Glissement vers la gauche sur une tuile : lance l'assistant par défaut, ou dit pourquoi rien ne part. */
-    fun processOne(name: String) {
-        val local = localRepository.state.value ?: return
-        val current = buildUi(local, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
-        val recording = current.recordings.firstOrNull { it.name == name } ?: return
-        when {
-            name in deletionProtectedNames() -> liveFlow.update { it.copy(notice = "Traitement en cours") }
-            FileKind.VTT in recording.phoneFiles && FileKind.MD in recording.phoneFiles -> liveFlow.update { it.copy(notice = "Déjà traité") }
-            else -> launchAssistant(name, Assistant.CLAUDE)
-        }
-    }
-
     fun cancelDeletion() = synchronized(deletionRequestLock) {
         liveFlow.update { it.copy(deletionRequest = null) }
     }
 
-    fun dismissNotice() = liveFlow.update { it.copy(notice = null) }
+    fun dismissNotice() = liveFlow.update { it.copy(notice = null, noticeAction = null) }
 
     /** Vrai quand la suppression est lancée ; faux si la demande a disparu, est bloquée ou une suppression est déjà en cours. */
     fun confirmDeletion(): Boolean {
@@ -785,7 +798,20 @@ class AppModel(
         liveFlow.update { it.copy(driveSendRequest = null) }
     }
 
-    fun confirmDriveSend(choice: DriveSendChoice, displayedNames: Set<String>) {
+    /** Envoi sans fenêtre pour le parcours « Traiter avec… » : [choice] n'est jamais gardé dans l'état. */
+    private fun sendWithoutDialog(names: List<String>, choice: DriveSendChoice, hook: StepHook) {
+        val local = localRepository.state.value ?: return
+        synchronized(driveSendRequests) {
+            if (!local.driveEnabled || liveFlow.value.sending || driveSendRequests.current != null) {
+                say("Un envoi est déjà en cours. Réessaie dans un instant.")
+                return
+            }
+            driveSendRequests.open(names, choice)
+            confirmDriveSend(choice, names.toSet(), hook)
+        }
+    }
+
+    fun confirmDriveSend(choice: DriveSendChoice, displayedNames: Set<String>, hook: StepHook? = null) {
         synchronized(driveSendRequests) {
             if (driveSendRequests.current == null) return
             val admission = recoveryDeletionGuard.admitSend(displayedNames) ?: run {
@@ -798,48 +824,186 @@ class AppModel(
             } ?: run { admission.close(); return }
             liveFlow.update { it.copy(driveSendRequest = null, sending = true, sendNames = displayedNames.toSet()) }
             val folder = localFlow.phoneTreeUri
-            scope.launch { sendNow(request, folder, displayedNames) }.invokeOnCompletion { admission.close() }
+            scope.launch { sendNow(request, folder, displayedNames, hook) }.invokeOnCompletion { admission.close() }
         }
     }
 
-    // --- Traitement manuel par assistant (Chrome)
+    // --- Traitement par assistant (Chrome)
 
-    /** Lancement à reprendre quand l'envoi du MP3 demandé par [launchAssistant] est terminé. */
-    @Volatile private var assistantAfterSend: Pair<String, Assistant>? = null
+    /** Parcours en cours ; [tried] garde les étapes déjà lancées, pour qu'une étape sans effet ne boucle pas. */
+    private data class Treatment(
+        val names: List<String>, val assistant: Assistant, val redoSummary: Boolean, val tried: Set<FlowStep> = emptySet(),
+    )
+
+    @Volatile private var pendingHelp: Treatment? = null
 
     /**
-     * Lance Claude ou Gemini dans Chrome pour [name] : accord de lecture Drive au premier usage, MP3 sur Drive (sinon la fenêtre d'envoi
-     * s'ouvre d'abord et l'action reprend après l'envoi), message copié, Chrome ouvert, attente enregistrée.
-     * [afterUpload] est vrai à la reprise : un MP3 toujours absent n'ouvre alors pas une seconde fois la fenêtre d'envoi.
+     * « Traiter avec <assistant> » pour un ou plusieurs enregistrements : récupération du MP3 si besoin, envoi du MP3 seul sur Drive,
+     * puis message copié et Chrome ouvert. Un seul enregistrement suit son parcours ; plusieurs partagent un seul message.
+     * [redoSummary] refait la seule synthèse d'une transcription existante. La feuille d'aide s'ouvre avant le premier lancement.
      */
-    fun launchAssistant(name: String, assistant: Assistant, afterUpload: Boolean = false) {
+    fun treat(names: List<String>, assistant: Assistant? = null, redoSummary: Boolean = false) {
+        if (names.isEmpty()) return
         scope.launch {
             val local = localRepository.awaitInitialized()
-            val recording = buildUi(local, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
-                .recordings.firstOrNull { it.name == name } ?: return@launch
-            val start = AssistantStart.check(recording, local, driveFlow.value)
-            if (start is AssistantStart.Refused) { say(start.reason); return@launch }
-            if (!authorizeReadonlyOrAsk { launchAssistant(name, assistant, afterUpload) }) return@launch
-            if (start is AssistantStart.NeedsUpload) {
-                if (afterUpload) say("Le MP3 n'est pas sur Drive. Envoie-le avec « MP3 + VTT + MD ».")
-                else send(listOf(name), onConfirmed = { assistantAfterSend = name to assistant }, choice = DriveSendChoice.ALL_FILES)
+            val treatment = Treatment(names, assistant ?: local.defaultAssistant, redoSummary)
+            if (!local.assistantHelpSeen) {
+                pendingHelp = treatment
+                liveFlow.update { it.copy(help = HelpSheet(canContinue = true)) }
                 return@launch
             }
-            val mp3 = (start as AssistantStart.Ready).mp3
+            treatNext(treatment)
+        }
+    }
+
+    /** « Continuer » de la feuille d'aide : [dontShowAgain] garde qu'elle a été vue, puis le parcours reprend. */
+    fun confirmHelp(dontShowAgain: Boolean) {
+        val treatment = pendingHelp.also { pendingHelp = null }
+        liveFlow.update { it.copy(help = null) }
+        scope.launch {
+            if (dontShowAgain && update { it.copy(assistantHelpSeen = true) }.await().isFailure) return@launch
+            treatment?.let { treatNext(it) }
+        }
+    }
+
+    /** Icône « ? » : la feuille s'ouvre sans condition et sans bouton « Continuer ». */
+    fun showHelp() = liveFlow.update { it.copy(help = HelpSheet(canContinue = false)) }
+
+    fun dismissHelp() {
+        pendingHelp = null
+        liveFlow.update { it.copy(help = null) }
+    }
+
+    fun dismissSettingsRequest() = liveFlow.update { it.copy(settingsRequest = false) }
+
+    fun setDefaultAssistant(assistant: Assistant) {
+        update { it.copy(defaultAssistant = assistant) }
+    }
+
+    private fun stepHook(treatment: Treatment, step: FlowStep) = StepHook(
+        start = { liveFlow.update { it.copy(treating = it.treating + treatment.names.associateWith { step }) } },
+        finish = {
+            liveFlow.update { it.copy(treating = it.treating - treatment.names.toSet()) }
+            scope.launch { treatNext(treatment.copy(tried = treatment.tried + step)) }
+        },
+        resume = { scope.launch { treatNext(treatment) } },
+    )
+
+    /** Fait la première étape qui reste ; chaque étape asynchrone rappelle cette méthode en finissant. */
+    private suspend fun treatNext(treatment: Treatment) {
+        val local = localRepository.awaitInitialized()
+        val current = buildUi(local, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
+        val recordings = treatment.names.mapNotNull { name -> current.recordings.firstOrNull { it.name == name } }
+        if (recordings.isEmpty()) return
+        val connected = current.link == LinkStatus.CONNECTED && !current.recovering
+        val busy = deletionProtectedNames() + current.busy.treating.keys
+        val plan = if (recordings.size == 1) {
+            AssistantFlow.plan(recordings.single(), local, current.drive, connected, recordings.single().name in busy,
+                treatment.redoSummary, current.documentHashes)
+        } else AssistantFlow.planBatch(recordings, local, current.drive, connected, busy)
+        when (plan) {
+            is FlowPlan.Refused -> {
+                say(plan.reason)
+                if (plan.needsDriveSettings) liveFlow.update { it.copy(settingsRequest = true) }
+            }
+            is FlowPlan.Run -> runStep(treatment, plan.steps.first(), plan.kind, treatment.names, recordings, local, emptyMap())
+            is BatchPlan.Run -> {
+                plan.excluded.let { AssistantFlow.exclusionSummary(it) }?.let { say(it) }
+                val included = recordings.filter { it.name in plan.included }
+                val step = plan.steps.first()
+                val names = when (step) {
+                    FlowStep.RECOVER -> plan.recover
+                    FlowStep.UPLOAD_MP3 -> plan.upload
+                    else -> plan.included
+                }
+                runStep(treatment.copy(names = plan.included), step, MessageKind.BATCH, names, included, local, plan.excluded)
+            }
+        }
+    }
+
+    private suspend fun runStep(
+        treatment: Treatment, step: FlowStep, kind: MessageKind, stepNames: List<String>, recordings: List<Recording>, local: LocalState,
+        excluded: Map<String, BatchExclusion>,
+    ) {
+        if (step != FlowStep.LAUNCH && step in treatment.tried) {
+            say("« ${step.label.removeSuffix("…")} » n'a pas abouti. Réessaie.")
+            return
+        }
+        // L'accord de lecture Drive passe avant tout : sans lui, rien ne se récupère et rien ne s'envoie pour rien.
+        if (!authorizeReadonlyOrAsk { scope.launch { treatNext(treatment) } }) return
+        when (step) {
+            FlowStep.RECOVER -> recover(stepNames, stepHook(treatment, step))
+            FlowStep.UPLOAD_MP3 -> sendWithoutDialog(stepNames, DriveSendChoice.MP3_ONLY, stepHook(treatment, step))
+            FlowStep.UPLOAD_VTT -> sendWithoutDialog(stepNames, DriveSendChoice.VTT_ONLY, stepHook(treatment, step))
+            FlowStep.LAUNCH -> launchAssistant(treatment, kind, recordings, local)
+        }
+    }
+
+    /** Dernière étape : le message est construit, copié, Chrome s'ouvre et les attentes sont enregistrées. */
+    private suspend fun launchAssistant(treatment: Treatment, kind: MessageKind, recordings: List<Recording>, local: LocalState) {
+        val names = recordings.map { it.name }
+        liveFlow.update { it.copy(treating = it.treating + names.associateWith { FlowStep.LAUNCH }) }
+        try {
+            val assistant = treatment.assistant
+            val drive = driveFlow.value
             val folderName = local.knownFolders.firstOrNull { it.id == local.chosenFolderId }?.name ?: DriveClient.DEFAULT_FOLDER
-            val message = AssistantMessage.render(local.assistantTemplates.templateFor(assistant), recording, mp3.id, folderName,
-                local.effectiveSynthesisPrompt)
-            if (update { it.withAssistantRequest(AssistantRequest(name, assistant, System.currentTimeMillis())) }.await().isFailure) return@launch
-            journal.add(Source.ASSISTANT, AssistantLaunch.journalLine(assistant, mp3.name))
+            val template = local.assistantTemplates.templateFor(assistant, kind)
+            val snapshots = mutableMapOf<String, List<DriveFileRef>>()
+            val message: String
+            val journalLine: String
+            when (kind) {
+                MessageKind.COMPLETE -> {
+                    val recording = recordings.single()
+                    val mp3 = AssistantFlow.driveMp3(recording.name, drive) ?: run { say("Le MP3 n'est pas sur Drive. Réessaie."); return }
+                    message = AssistantMessage.render(template, recording, mp3.id, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    journalLine = AssistantLaunch.journalLine(assistant, mp3.name)
+                }
+                MessageKind.SUMMARY_ONLY -> {
+                    val recording = recordings.single()
+                    val vtt = AssistantFlow.driveVtt(recording.name, drive) ?: run { say("La transcription n'est pas sur Drive. Réessaie."); return }
+                    if (treatment.redoSummary) {
+                        val listing = listFolderReadonly(local) ?: run { say("Impossible de lire le dossier Drive. Réessaie."); return }
+                        snapshots[recording.name] = AssistantFetch.snapshotOf(recording, listing)
+                    }
+                    message = AssistantMessage.renderSummaryOnly(template, recording, vtt.id, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    journalLine = AssistantLaunch.journalLine(assistant, vtt.name)
+                }
+                MessageKind.BATCH -> {
+                    val files = recordings.map { recording ->
+                        recording to (AssistantFlow.driveMp3(recording.name, drive)?.id ?: run { say("Un MP3 n'est pas sur Drive. Réessaie."); return })
+                    }
+                    message = AssistantMessage.renderBatch(template, files, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    journalLine = AssistantLaunch.batchJournalLine(assistant, files.size)
+                }
+            }
+            val now = System.currentTimeMillis()
+            val saved = update { state ->
+                names.fold(state) { acc, name -> acc.withAssistantRequest(AssistantRequest(name, assistant, now, snapshots[name])) }
+            }.await()
+            if (saved.isFailure) return
+            journal.add(Source.ASSISTANT, journalLine)
             val opened = withContext(Dispatchers.Main) {
                 AssistantIntents.copy(app, message)
                 AssistantIntents.open(app, AssistantLaunch.url(assistant, message).url)
             }
             if (opened) say(AssistantLaunch.COPIED_TOAST)
             else {
-                update { it.withoutAssistantRequest(name) }
+                update { state -> names.fold(state) { acc, name -> acc.withoutAssistantRequest(name) } }
                 say("Aucun navigateur disponible. Le message est copié : colle-le dans ${assistant.label}.")
             }
+        } finally {
+            liveFlow.update { it.copy(treating = it.treating - names.toSet()) }
+        }
+    }
+
+    /** Liste du dossier Drive choisi avec le droit de lecture ; null si elle ne se lit pas (l'erreur est au journal). */
+    private suspend fun listFolderReadonly(local: LocalState): List<DriveFile>? {
+        val folderId = local.chosenFolderId ?: return null
+        val account = local.driveAccount?.takeIf { it.isNotBlank() } ?: return null
+        val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, readonly = true))
+        return attempt { withContext(Dispatchers.IO) { client.listEntries(folderId) } }.getOrElse { e ->
+            journal.error(Source.DRIVE, "lecture du dossier Drive (assistant) : ${reasonOf(e)}")
+            null
         }
     }
 
@@ -902,14 +1066,14 @@ class AppModel(
     }
 
     /** Enregistre le modèle d'un assistant. Renvoie la raison du refus (modèle vide), ou null une fois enregistré. */
-    fun saveAssistantTemplate(assistant: Assistant, template: String): String? {
+    fun saveAssistantTemplate(assistant: Assistant, kind: MessageKind, template: String): String? {
         AssistantMessage.validate(template)?.let { return it }
-        update { it.copy(assistantTemplates = it.assistantTemplates.with(assistant, template)) }
+        update { it.copy(assistantTemplates = it.assistantTemplates.with(assistant, kind, template)) }
         return null
     }
 
-    fun resetAssistantTemplate(assistant: Assistant) {
-        update { it.copy(assistantTemplates = it.assistantTemplates.reset(assistant)) }
+    fun resetAssistantTemplate(assistant: Assistant, kind: MessageKind) {
+        update { it.copy(assistantTemplates = it.assistantTemplates.reset(assistant, kind)) }
     }
 
     /** Annule l'attente d'un assistant : elle n'arrête pas l'assistant dans Chrome et ne touche à aucun fichier. */
@@ -959,7 +1123,15 @@ class AppModel(
                         say("La transcription n'est pas disponible sur le téléphone.")
                         return@track
                     }
-                    say(speakerRenameMessage(speakerRenamer.rename(vtt.fileName, folderUri, renames)))
+                    when (val result = speakerRenamer.rename(vtt.fileName, folderUri, renames)) {
+                        SpeakerRenameResult.Done -> {
+                            val assistant = state.defaultAssistant
+                            liveFlow.update {
+                                it.copy(notice = speakerRenameMessage(result), noticeAction = NoticeAction("Refaire la synthèse avec ${assistant.label}", name, assistant))
+                            }
+                        }
+                        is SpeakerRenameResult.Refused -> say(speakerRenameMessage(result))
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -970,14 +1142,15 @@ class AppModel(
         }
     }
 
-    private suspend fun sendNow(request: DriveSendRequest, folder: String?, displayedNames: Set<String>) {
+    private suspend fun sendNow(request: DriveSendRequest, folder: String?, displayedNames: Set<String>, hook: StepHook? = null) {
         jobs.begin()
+        hook?.start?.invoke()
         try {
-            if (update { it.copy(driveSendChoice = request.choice) }.await().isFailure) {
+            if (request.choice.persisted && update { it.copy(driveSendChoice = request.choice) }.await().isFailure) {
                 say("Impossible d'enregistrer le choix Drive, envoi annulé.")
                 return
             }
-            if (!authorizeOrAsk { send(request.names) }) return
+            if (!authorizeOrAsk { hook?.resume?.invoke() ?: send(request.names) }) return
             recoverySafety.withTransferLock {
                 val captured = localRepository.awaitInitialized()
                 if (captured.phoneTreeUri != folder) return@withTransferLock
@@ -999,7 +1172,7 @@ class AppModel(
         } finally {
             jobs.end()
             liveFlow.update { it.copy(sending = false, send = null, sendName = null, sendNames = emptySet()) }
-            assistantAfterSend?.also { assistantAfterSend = null }?.let { (name, assistant) -> launchAssistant(name, assistant, afterUpload = true) }
+            hook?.finish?.invoke()
         }
     }
 
@@ -1509,7 +1682,7 @@ class AppModel(
 
     private fun buildUi(local: LocalState, phone: PhoneSnapshot, drive: DriveListing?, link: LinkStatus, live: Live): UiState {
         val listing = drive.takeIf { local.driveEnabled }
-        val busy = Busy(live.recoveryName, live.recovery?.percent ?: 0, live.sendName)
+        val busy = Busy(live.recoveryName, live.recovery?.percent ?: 0, live.sendName, live.treating)
         return UiState(
             local = local,
             recordings = Recordings.merge(local.boxList, phone.files, listing, local.errors, busy, ::noteUnknownFlag),
@@ -1532,6 +1705,9 @@ class AppModel(
             drive = listing,
             busy = busy,
             message = live.message,
+            noticeAction = live.noticeAction,
+            help = live.help,
+            settingsRequest = live.settingsRequest,
         )
     }
 
