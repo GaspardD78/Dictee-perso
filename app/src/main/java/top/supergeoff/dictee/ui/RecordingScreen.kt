@@ -95,6 +95,10 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
         LaunchedEffect(Unit) { onBack() }
         return
     }
+    androidx.compose.runtime.DisposableEffect(name) {
+        model.setViewing(name)
+        onDispose { model.setViewing(null) }
+    }
     val mp3 = recording.phoneFiles[FileKind.MP3]
     // Fixé à la confirmation : seule une suppression qui touche le téléphone coupe l'audio.
     var deletingPhone by remember { mutableStateOf(false) }

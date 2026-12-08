@@ -35,7 +35,7 @@ class AssistantFetchJobTest {
         val (outcome, s) = run(http, items = listOf(item(FileKind.VTT, "v", vttName), item(FileKind.MD, "m", mdName)))
         assertArrayEquals(validVtt.toByteArray(), s.store.files[vttName])
         assertArrayEquals(md.toByteArray(), s.store.files[mdName])
-        assertEquals(listOf(FetchedFile(FileKind.VTT, vttName, "v", sha(validVtt)), FetchedFile(FileKind.MD, mdName, "m", sha(md))), outcome.fetched)
+        assertEquals(listOf(FetchedFile(FileKind.VTT, vttName, "v", sha(validVtt)), FetchedFile(FileKind.MD, mdName, "m", sha(md), subject = "Résumé")), outcome.fetched)
         assertTrue(outcome.rejected.isEmpty() && outcome.failures.isEmpty())
         assertTrue(http.requests[0].url.contains("alt=media"))
     }

@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -244,6 +247,29 @@ class AppModel(
             LegacyCleanup(localRepository, journal, removeKeys = ::removeLegacyServerKeys, cancelWork = ::cancelLegacyServerWork,
                 removePrivateFiles = { File(app.filesDir, "synthesis").deleteRecursively() }).run()
         }
+    }
+
+    init {
+        // Le travail périodique n'existe que pendant une attente ouverte ; son propre contrôle l'arrête 2 h après la dernière.
+        scope.launch {
+            localRepository.state.filterNotNull().map { FetchSchedule.active(it.assistantRequests, System.currentTimeMillis()) }
+                .distinctUntilChanged().collect { active -> if (active) AssistantFetchWorker.schedule(app) else AssistantFetchWorker.stop(app) }
+        }
+    }
+
+    /** Fiche à l'écran, pour ne pas notifier ce que l'on regarde. */
+    @Volatile private var viewing: String? = null
+    fun setViewing(name: String?) { viewing = name }
+
+    /**
+     * Passe du travail périodique : copie ce qui est prêt. Faux quand plus aucune attente ne justifie le travail (il s'arrête alors).
+     * Ne demande jamais d'accord : sans droit de lecture Drive déjà donné, rien n'est fait.
+     */
+    suspend fun fetchWhileWaiting(): Boolean {
+        val local = localRepository.awaitInitialized()
+        if (!FetchSchedule.active(local.assistantRequests, System.currentTimeMillis())) return false
+        fetchAssistantFiles(null, manual = false)
+        return true
     }
 
     /** Clés du serveur de transcription et de synthèse des versions précédentes : les préférences chiffrées et les clés du coffre Android. */
@@ -1057,7 +1083,9 @@ class AppModel(
                 val request = local.assistantRequests.firstOrNull { it.recordingName == recording.name }
                 if (outcome.fetched.isNotEmpty() || outcome.rejected.isNotEmpty()) {
                     wrote = wrote || outcome.fetched.isNotEmpty()
-                    if (update { AssistantFetch.apply(it, recording, request, outcome, destination) }.await().isFailure) return
+                    var closed = false
+                    if (update { state -> AssistantFetch.apply(state, recording, request, outcome, destination).also { closed = request != null && it.assistantRequests.none { r -> r.recordingName == recording.name } } }.await().isFailure) return
+                    if (closed && !(viewing == recording.name && foregroundBoxGate.isForeground)) AssistantNotifier.ready(app, recording.name, localFlow.recordingSubjects[recording.name])
                 }
                 if (manual) say(AssistantFetch.summary(items, outcome))
             }

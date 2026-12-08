@@ -135,14 +135,17 @@ object AssistantFetch {
                 .filterNot { it.recordingName == recording.name && it.driveFileId == rejection.file.id } +
                 AssistantIssue(recording.name, rejection.file.id, rejection.file.md5Checksum, rejection.reason, rejection.kind))
         }
+        outcome.fetched.firstNotNullOfOrNull { f -> f.subject?.takeIf { f.kind == FileKind.MD } }?.let { subject ->
+            state = state.copy(recordingSubjects = state.recordingSubjects + (recording.name to subject))
+        }
         val arrived = outcome.fetched.map { it.kind }.toSet()
         val complete = if (request?.replaceMd != null) FileKind.MD in arrived else kinds.all { it in recording.phoneFiles || it in arrived }
         return if (complete) state.withoutAssistantRequest(recording.name) else state
     }
 }
 
-/** Fichier copié sur le téléphone. */
-data class FetchedFile(val kind: FileKind, val fileName: String, val driveFileId: String, val sha256: String)
+/** Fichier copié sur le téléphone. [subject] : le titre `# …` d'un MD, s'il en a un. */
+data class FetchedFile(val kind: FileKind, val fileName: String, val driveFileId: String, val sha256: String, val subject: String? = null)
 
 /** Fichier de l'assistant refusé, avec la raison affichée sur la fiche. */
 data class FetchRejection(val kind: FileKind, val file: DriveFile, val reason: String)
@@ -198,7 +201,7 @@ class AssistantFetchJob(
                 failures += "$fileName : ${e.message}"
                 continue
             }
-            fetched += FetchedFile(item.kind, fileName, file.id, sha256(bytes))
+            fetched += FetchedFile(item.kind, fileName, file.id, sha256(bytes), if (item.kind == FileKind.MD) RecordingSubject.fromBytes(bytes) else null)
             journal.add(Source.ASSISTANT, "$fileName copié depuis Drive")
         }
         return FetchOutcome(fetched, rejected, failures)

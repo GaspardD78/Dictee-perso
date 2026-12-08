@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -97,7 +98,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         lifecycleScope.launch { model.requests.collect { handle(it) } }
+        openRecordingFrom(intent)
         setContent { Root() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openRecordingFrom(intent)
+    }
+
+    /** La notification « Transcription et synthèse prêtes » ouvre la fiche de l'enregistrement. */
+    private fun openRecordingFrom(intent: Intent?) {
+        val name = intent?.getStringExtra(AssistantNotifier.EXTRA_RECORDING) ?: return
+        intent.removeExtra(AssistantNotifier.EXTRA_RECORDING)
+        if (stack.lastOrNull() != Screen.Detail(name)) stack.add(Screen.Detail(name))
     }
 
     override fun onStart() {
