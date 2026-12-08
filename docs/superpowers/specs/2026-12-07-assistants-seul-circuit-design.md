@@ -143,7 +143,7 @@ Règles : phrases courtes, deuxième personne, pas de jargon. « Transcription �
 
 Tests en JVM pure d'abord (rouges, puis verts) pour `AssistantFlow`, la nouvelle `AssistantTemplates` (variantes, `{{glossaire}}`, lot), `AssistantFetch` (instantané `replaceMd`), la migration v11 et la présentation de la carte. `./gradlew testDebugUnitTest` à chaque commit ; `lint` et `assembleDebug` aux commits 1, 4 et 5.
 
-**Limite de l'environnement :** cette session n'a ni SDK Android 35 ni `ANDROID_HOME`. Je tenterai de l'installer au début du commit 1 ; sinon je te le dirai et les contrôles Gradle resteront à lancer chez toi.
+**Environnement :** le SDK Android 35 est installé dans cette session (`ANDROID_HOME=~/Android/Sdk`) ; les contrôles Gradle tournent ici.
 
 ## 8. Décisions à confirmer
 
@@ -156,3 +156,11 @@ Mes choix par défaut sont indiqués. Réponds « ok » pour tous, ou corrige ce
 5. **Six modèles dans « Avancé »** (trois variantes × deux assistants). *Défaut : oui.* Autre option : un seul modèle par assistant, avec la variante « synthèse seule » et la variante « lot » dérivées par un en-tête fixe non modifiable.
 6. **Version** : `versionName` 0.14.0 et `versionCode` 28 dans le dernier commit. *Défaut : oui.*
 7. **Branche** : je travaille sur `claude/keen-goldberg-kakezv` (seule branche poussable ici), avec une pull request en brouillon.
+
+## 9. Décisions validées
+
+Le document a été validé avec deux changements aux choix par défaut ci-dessus ; les décisions 2, 4, 5, 6 et 7 sont acceptées telles quelles, et le remplacement du MD (nouveau fichier sur Drive seulement, ancien MD gardé en `.old` sur le téléphone) aussi.
+
+- **Décision 1, sujets : conservés.** Les modèles de message (complet et lot) ajoutent la consigne « Commence le MD par une ligne `# <titre court de 3 à 8 mots>` ». L'application prend ce titre comme sujet de l'enregistrement, dans la liste et dans la fiche, et revient au titre « date + heure » s'il n'y en a pas. L'extraction du titre s'écrit test d'abord (`RecordingSubject`). Le champ `recordingSubjects` reste dans l'état.
+- **Décision 3, arrière-plan : WorkManager conservé pour les seuls fichiers des assistants.** Travail périodique (intervalle minimal de 15 minutes, réseau requis), programmé seulement tant qu'il existe au moins une attente ouverte, arrêté quand il n'y en a plus ou 2 h après la dernière attente. La notification « Transcription et synthèse prêtes » est envoyée par ce travail. Tout autre usage de WorkManager lié à l'ancien serveur est supprimé ; au premier démarrage, le travail périodique de l'ancien serveur est annulé par sa balise (`LegacyCleanup`).
+

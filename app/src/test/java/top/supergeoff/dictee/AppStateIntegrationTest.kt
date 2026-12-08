@@ -79,113 +79,9 @@ class AppStateIntegrationTest {
         assertTrue(snapshot.hashesFor("other").isEmpty())
     }
 
-    @Test
-    fun `intention capturee puis validee durablement avec la protection`() = runBlocking {
-        val repo = LocalStateRepository(LocalStateStore(file()))
-        repo.updateDurably { it.copy(autoProcessAfterRecovery = true) }
-        val safety = RecoverySafety(repo)
-        safety.begin(name, "folder")
-        var state = LocalStateStore(file()).load()
-        assertTrue(Step.RECOVER in state.errors.getValue(name))
-        assertEquals(AutomaticProcessingPhase.RECOVERING, state.automaticProcessingRequests.single().phase)
-        repo.updateDurably { it.copy(autoProcessAfterRecovery = false) }
-        safety.finish(RecoveryResult.Ok(name, "Call-$name.mp3", 10), "folder")
-        state = LocalStateStore(file()).load()
-        assertFalse(state.errors.containsKey(name))
-        assertEquals(AutomaticProcessingPhase.READY, state.automaticProcessingRequests.single().phase)
-    }
 
-    @Test
-    fun `une tache devenue active interdit le debut de la recuperation`() = runBlocking {
-        val repo = LocalStateRepository(LocalStateStore(file()))
-        val task = sampleTask()
-        repo.updateDurably { it.copy(transcriptionTasks = listOf(task)) }
-        val safety = RecoverySafety(repo)
-        try {
-            safety.withTransferLock { safety.begin(task.recordingName, task.folderUri) }
-            fail("le MP3 actif ne doit pas être remplacé")
-        } catch (_: RecoveryGuardException) { }
-        assertTrue(repo.awaitInitialized().automaticProcessingRequests.isEmpty())
-    }
 
-    @Test
-    fun `echec de validation durable conserve protection et intention non programmable`() = runBlocking {
-        val writes = AtomicInteger()
-        val disk = LocalStateStore(file(), rename = { from, to ->
-            if (writes.incrementAndGet() == 3) false else from.renameTo(to)
-        })
-        val repo = LocalStateRepository(disk)
-        repo.updateDurably { it.copy(autoProcessAfterRecovery = true) }
-        val safety = RecoverySafety(repo)
-        safety.begin(name, "folder")
-        try {
-            safety.finish(RecoveryResult.Ok(name, "Call-$name.mp3", 10), "folder")
-            fail("la validation doit échouer")
-        } catch (_: RecoveryGuardException) { }
-        val state = LocalStateStore(file()).load()
-        assertTrue(Step.RECOVER in state.errors.getValue(name))
-        assertEquals(AutomaticProcessingPhase.RECOVERING, state.automaticProcessingRequests.single().phase)
-        assertTrue(state.transcriptionTasks.isEmpty())
-    }
 
-    @Test
-    fun `la recuperation echouee conserve la protection pendant et apres un echec de sauvegarde`() = runBlocking {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val attempts = AtomicInteger()
-        val store = LocalStateStore(file(), rename = { from, to ->
-            if (attempts.incrementAndGet() == 2) {
-                entered.countDown()
-                release.await(10, TimeUnit.SECONDS)
-                false
-            } else from.renameTo(to)
-        })
-        val repo = LocalStateRepository(store)
-        val safety = RecoverySafety(repo)
-        val phone = object : PhoneStore {
-            val files = linkedMapOf<String, ByteArray>()
-            override fun delete(fileName: String) { throw PhoneStoreException("Non utilisé") }
-            override fun list() = files.map { PhoneFile(it.key, it.value.size.toLong()) }
-            override fun write(fileName: String, source: File) {
-                files[fileName] = source.readBytes().copyOf(12)
-                throw PhoneStoreException("écriture interrompue")
-            }
-            override fun writeGuarded(fileName: String, source: File, replace: Boolean, promote: ((() -> Unit) -> Unit)) { throw PhoneStoreException("Non utilisé") }
-            override fun open(fileName: String): InputStream = files.getValue(fileName).inputStream()
-        }
-        val job = RecoveryJob(V05Session(link(), {}), phone, tmp.newFolder(), ListLog())
-        val recovery = async(Dispatchers.Default) {
-            safety.withTransferLock {
-                job.run(listOf(ListItem.Entry(name, stream.size.toLong(), 0)), { _, _ -> },
-                    { safety.finish(it) }, { safety.begin(it.name) })
-            }
-        }
-        try {
-            assertTrue(entered.await(5, TimeUnit.SECONDS))
-            assertEquals(12, phone.files.getValue("Call-$name.mp3").size)
-            assertTrue(Step.RECOVER in repo.state.value!!.errors.getValue(name))
-            val processingStarted = CountDownLatch(1)
-            val processing = async(Dispatchers.Default) {
-                processingStarted.countDown()
-                safety.withTransferLock {
-                    val current = repo.awaitInitialized()
-                    val recordings = Recordings.merge(emptyList(), phone.list(), null, current.errors, Busy())
-                    Recordings.sendable(recordings, current.errors) to
-                        Recordings.toTranscribe(recordings, setOf(name), current.errors)
-                }
-            }
-            assertTrue(processingStarted.await(5, TimeUnit.SECONDS))
-            kotlinx.coroutines.delay(100)
-            assertFalse(processing.isCompleted)
-            release.countDown()
-            assertTrue(withTimeout(5000) { recovery.await() }.single() is RecoveryResult.Failed)
-            val (send, transcription) = withTimeout(5000) { processing.await() }
-            assertTrue(send.isEmpty())
-            assertTrue(transcription.candidates.isEmpty())
-            assertEquals(TranscriptionExclusion.RECOVERY_FAILED, transcription.excluded[name])
-            assertTrue(Step.RECOVER in LocalStateStore(file()).load().errors.getValue(name))
-        } finally { release.countDown() }
-    }
 
     @Test
     fun `un echec de protection avant recuperation interdit toute ecriture du mp3`() = runBlocking {
@@ -205,30 +101,6 @@ class AppStateIntegrationTest {
         assertTrue(link.sentPayloads(Cmd.FILE).isEmpty())
     }
 
-    @Test
-    fun `le modele et un autre consommateur utilisent reellement le meme depot`() = runBlocking {
-        val repo = LocalStateRepository(LocalStateStore(file()))
-        val modelState = AppLocalState(repo)
-        val other = modelState.repository
-        assertSame(repo, other)
-        val start = CountDownLatch(1)
-        val task = sampleTask()
-        val first = async(Dispatchers.Default) {
-            start.await()
-            modelState.setTheme(ThemeChoice.DARK).await().getOrThrow()
-        }
-        val second = async(Dispatchers.Default) {
-            start.await()
-            other.updateDurably { it.copy(transcriptionTasks = listOf(task)) }
-        }
-        start.countDown()
-        first.await()
-        second.await()
-        val state = repo.awaitInitialized()
-        assertEquals(ThemeChoice.DARK, state.theme)
-        assertEquals(listOf(task), state.transcriptionTasks)
-        assertEquals(state, LocalStateStore(file()).load())
-    }
 
     @Test
     fun `la construction ne bloque pas le chargement et les operations attendent l'etat reel`() = runBlocking {
@@ -265,69 +137,6 @@ class AppStateIntegrationTest {
             assertEquals(ThemeChoice.DARK, changed.theme)
             assertEquals(changed, LocalStateStore(file()).load())
         } finally { release.countDown(); thread.join(5000) }
-    }
-    @Test
-    fun `echec visible reprise sans ecrasement et operations bloquees`() = runBlocking {
-        val store = LocalStateStore(file())
-        val original = LocalState(deviceName = "persisté", theme = ThemeChoice.DARK, transcriptionTasks = listOf(sampleTask()))
-        store.save(original)
-        val before = file().readText()
-        val attempts = AtomicInteger()
-        val retryEntered = CountDownLatch(1)
-        val retryRelease = CountDownLatch(1)
-        val repo = LocalStateRepository(store, load = {
-            when (attempts.incrementAndGet()) {
-                1 -> throw SecurityException("accès refusé")
-                2 -> {
-                    retryEntered.countDown()
-                    check(retryRelease.await(10, TimeUnit.SECONDS))
-                    throw SecurityException("encore refusé")
-                }
-                else -> store.load()
-            }
-        })
-        val failed = withTimeout(5000) {
-            repo.initialization.first { it is LocalStateInitialization.Failed }
-        } as LocalStateInitialization.Failed
-        assertTrue(failed.error is SecurityException)
-        val screen = initialUiState(repo.state.value, failed)!!
-        assertFalse(screen.initialized)
-        assertEquals("accès refusé", screen.initializationError)
-        assertNull(repo.state.value)
-        val attempted = AtomicInteger()
-        val denied = repo.update { attempted.incrementAndGet(); it.copy(deviceName = "écrasé") }
-        assertTrue(withTimeout(5000) { denied.await() }.isFailure)
-        try { repo.awaitInitialized(); fail("la lecture dépendante doit échouer") } catch (_: SecurityException) { }
-        try { RecoverySafety(repo).withTransferLock { fail("traitement non autorisé") } } catch (_: SecurityException) { }
-        assertEquals(0, attempted.get())
-        assertEquals(before, file().readText())
-        assertTrue(repo.retryInitialization())
-        try {
-            assertTrue(retryEntered.await(5, TimeUnit.SECONDS))
-            assertFalse(repo.retryInitialization())
-            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
-                runCatching { repo.awaitInitialized() }
-            }
-            assertFalse(waiting.isCompleted)
-            assertNull(repo.state.value)
-            assertEquals(before, file().readText())
-            retryRelease.countDown()
-            assertTrue(withTimeout(5000) { waiting.await() }.exceptionOrNull() is SecurityException)
-            val failure2 = repo.initialization.value as LocalStateInitialization.Failed
-            assertEquals("encore refusé", failure2.error.message)
-            assertEquals("encore refusé", initialUiState(repo.state.value, failure2)!!.initializationError)
-        } finally { retryRelease.countDown() }
-        assertEquals(before, file().readText())
-        assertTrue(repo.retryInitialization())
-        val loaded = withTimeout(5000) { repo.awaitInitialized() }
-        assertEquals(original, loaded)
-        assertEquals(before, file().readText())
-        assertNull(initialUiState(repo.state.value, repo.initialization.value))
-        assertEquals(0, attempted.get())
-        val changed = repo.updateDurably { it.copy(deviceName = "modifié") }
-        assertEquals(original.copy(deviceName = "modifié"), changed)
-        assertEquals(changed, LocalStateStore(file()).load())
-        assertEquals(3, attempts.get())
     }
 
     @Test
@@ -551,48 +360,7 @@ class AppStateIntegrationTest {
             assertEquals(2, saves.get())
         } finally { releaseSave.countDown() }
     }
-    @Test fun `ancienne adresse invalide ne bloque ni theme ni garde`() = runBlocking {
-        val secret = "synthetic-legacy-key"
-        val before = org.json.JSONObject().put("version", 3).put("transcriptionSettings", org.json.JSONObject()
-            .put("baseUrl", "https://example.invalid/v1?key=$secret").put("credentialRef", "ref-kept")).toString()
-        file().writeText(before)
-        val repository = LocalStateRepository(LocalStateStore(file()))
-        val migrated = repository.awaitInitialized()
-        assertTrue(migrated.transcriptionAddressNeedsReview)
-        assertEquals(before, file().readText())
-        AppLocalState(repository).setTheme(ThemeChoice.DARK).await().getOrThrow()
-        val safety = RecoverySafety(repository)
-        var effect = false
-        safety.withTransferLock {
-            safety.begin(name)
-            assertTrue(Step.RECOVER in LocalStateStore(file()).load().errors.getValue(name))
-            effect = true
-        }
-        assertTrue(effect)
-        val persisted = LocalStateStore(file()).load()
-        assertEquals(ThemeChoice.DARK, persisted.theme)
-        assertTrue(persisted.transcriptionAddressNeedsReview)
-        assertEquals("ref-kept", persisted.transcriptionSettings.credentialRef)
-        assertFalse(file().readText().contains(secret))
-    }
 
-    @Test fun `un echec de reglage ne cree aucune tache ni intention durable`() = runBlocking {
-        val store = LocalStateStore(file())
-        val avant = LocalState(deviceAddress = "AA:BB:CC:DD:EE:FF", boxStatus = BoxStatus(71, 100, 50, 9, 2, 1))
-        store.save(avant)
-        val repo = LocalStateRepository(store)
-        repo.awaitInitialized()
-        val messages = mutableListOf<String>()
-        val coupure: suspend (BoxSetting) -> BoxSettingResult = { throw SessionException("liaison Bluetooth coupée") }
-        deliverBoxSetting(BoxSetting.Duration(SegmentDuration.HEURES_2), send = coupure, onMessage = { messages += it })
-        assertEquals(listOf("Réglage non vérifié. Reconnecte le boîtier avant de réessayer."), messages)
-        val persisted = store.load()
-        assertEquals(avant, persisted)
-        assertTrue(persisted.transcriptionTasks.isEmpty())
-        assertTrue(persisted.automaticProcessingRequests.isEmpty())
-        assertTrue(persisted.errors.isEmpty())
-        assertEquals(avant.boxStatus, repo.awaitInitialized().boxStatus)
-    }
 
     @Test fun `apres migration un echec disque bloque toujours l effet protege`() = runBlocking {
         val before = org.json.JSONObject().put("version", 3).put("transcriptionSettings", org.json.JSONObject()

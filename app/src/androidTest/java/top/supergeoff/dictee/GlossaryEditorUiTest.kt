@@ -16,8 +16,8 @@ class GlossaryEditorUiTest {
     @After fun cleanup() = scope.cancel()
 
     @Test fun validationCreatesBubblesAndCrossRemovesOnlyItsOccurrence() {
-        val form = TranscriptionSettingsForm(scope) { _, _ -> }
-        form.initialize(TranscriptionSettings(glossary = "A\nA"))
+        val form = TreatmentForm(scope, savePrompt = {}, saveGlossary = {})
+        form.initialize(LocalState(glossary = "A\nA"))
         compose.setContent { DicteeTheme(false) { Column(Modifier.verticalScroll(rememberScrollState())) { GlossaryEditor(form) } } }
         compose.onNodeWithTag("glossary-input").performScrollTo().performTextInput("NeMo")
         compose.onNodeWithTag("glossary-input").performImeAction()
@@ -27,8 +27,8 @@ class GlossaryEditorUiTest {
     }
 
     @Test fun pastedLinesBecomeBubblesAndOversizedInputIsRetained() {
-        val form = TranscriptionSettingsForm(scope) { _, _ -> }
-        form.initialize(TranscriptionSettings())
+        val form = TreatmentForm(scope, savePrompt = {}, saveGlossary = {})
+        form.initialize(LocalState())
         compose.setContent { DicteeTheme(true) { Column(Modifier.verticalScroll(rememberScrollState())) { GlossaryEditor(form) } } }
         compose.onNodeWithTag("glossary-input").performTextInput("NeMo\nTerme (souvent entendu : a, b)")
         compose.onNodeWithText("Ajouter").performScrollTo().performClick()

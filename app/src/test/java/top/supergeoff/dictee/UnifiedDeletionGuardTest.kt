@@ -73,22 +73,7 @@ class UnifiedDeletionGuardTest {
         guard.admitSend(setOf(a))!!.close()
     }
 
-    @Test fun oneProtectedNameBlocksEntireBatch() = runBlocking {
-        val repo = repository()
-        repo.updateDurably { it.copy(deviceAddress = "box") }
-        for (protected in listOf(setOf(a), setOf(b))) {
-            val protectedNames = deletionProtectedNames(repo.awaitInitialized(), emptySet(), protected)
-            assertEquals(protected, unifiedDeletionBusyNames(setOf(a, b), protectedNames, emptySet()))
-        }
-    }
 
-    @Test fun pendingProcessingFromRepositoryBlocksDeletion() = runBlocking {
-        val repo = repository()
-        repo.updateDurably { it.copy(deviceAddress = "box", transcriptionTasks = listOf(sampleTask().copy(recordingName = b))) }
-        val protectedNames = deletionProtectedNames(repo.awaitInitialized(), emptySet(), emptySet())
-        assertEquals(setOf(b), protectedNames)
-        assertEquals(setOf(b), unifiedDeletionBusyNames(setOf(a, b), protectedNames, emptySet()))
-    }
 
     @Test fun busyNamesIgnoreProtectedNamesOutsideTheBatch() {
         assertEquals(emptySet<String>(), unifiedDeletionBusyNames(setOf(a), setOf(b), emptySet()))

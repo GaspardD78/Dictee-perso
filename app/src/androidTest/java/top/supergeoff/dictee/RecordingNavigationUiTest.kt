@@ -23,7 +23,7 @@ class RecordingNavigationUiTest {
         var ui by mutableStateOf(UiState(recordings = listOf(recording)))
         var backCount = 0
         try {
-            compose.setContent { DicteeTheme(false) { RecordingScreen(ui, name, model, { backCount++ }, {}) } }
+            compose.setContent { DicteeTheme(false) { RecordingScreen(ui, name, model, { backCount++ }) } }
             compose.runOnIdle { assertEquals(0, backCount); ui = ui.copy(recordings = emptyList()) }
             compose.runOnIdle { assertEquals(1, backCount) }
         } finally {

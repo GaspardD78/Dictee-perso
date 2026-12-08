@@ -22,7 +22,7 @@ class PipelineCardUiTest {
             PipelineStep(PipelineStage.DRIVE, PipelineStatus.WAITING, "En attente"),
         )
         val presentation = PipelinePresentation(steps, PipelineReason(PipelineStage.VTT, "Risque de doublon"),
-            PipelineButton(PipelineAction.RETRY_VTT, "Relance indisponible", enabled = false), "Erreur", null)
+            PipelineButton(PipelineAction.RETRY_SEND, "Relance indisponible", enabled = false), "Erreur")
         compose.setContent { DicteeTheme(false) { PipelineCard(presentation) { calls++ } } }
         compose.onNodeWithContentDescription("Téléphone : Fait").assertExists()
         compose.onNodeWithContentDescription("VTT : Envoi incertain").assertExists()

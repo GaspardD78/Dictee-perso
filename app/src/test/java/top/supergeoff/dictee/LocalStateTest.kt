@@ -15,85 +15,9 @@ class LocalStateTest {
     @get:Rule val tmp = TemporaryFolder()
     private fun file() = File(tmp.root, "state.json")
 
-    @Test fun frozenTaskGlossaryRoundTripsIndependentlyOfCurrentSettings() {
-        val store = LocalStateStore(file())
-        val task = TranscriptionTask("local", "synthetic", "a.mp3", "a.vtt", "folder", "hash",
-            "https://example.invalid/v1", "ref", "fr", "model", TranscriptionPhase.PENDING,
-            glossary = "Original\nNeMo")
-        store.save(LocalState(transcriptionSettings = TranscriptionSettings(glossary = "Changed"), transcriptionTasks = listOf(task)))
-        assertEquals("Original\nNeMo", store.load().transcriptionTasks.single().glossary)
-        val json = org.json.JSONObject(file().readText())
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).remove("glossary")
-        file().writeText(json.toString())
-        assertEquals("", store.load().transcriptionTasks.single().glossary)
-    }
 
-    @Test fun glossarySettingsRoundTripAndOldSettingsDefaultToEmpty() {
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionSettings = TranscriptionSettings(glossary = " NeMo \nTerme (souvent entendu : a, b)")))
-        assertEquals(" NeMo \nTerme (souvent entendu : a, b)", store.load().transcriptionSettings.glossary)
-        val json = org.json.JSONObject(file().readText())
-        json.getJSONObject("transcriptionSettings").remove("glossary")
-        file().writeText(json.toString())
-        assertEquals("", store.load().transcriptionSettings.glossary)
-    }
 
-    @Test
-    fun `drive_choice_and_receipts_round_trip`() {
-        val receipt = DriveReceipt(DriveDestination("account-1", "folder-1"), "Note.vtt", "file-1", "a".repeat(64))
-        val state = LocalState(
-            driveSendChoice = DriveSendChoice.DOCUMENTS_ONLY,
-            driveReceipts = listOf(receipt),
-            autoProcessAfterRecovery = true,
-            automaticProcessingRequests = listOf(AutomaticProcessingRequest(
-                "request-1", "Note", "content://test/tree", AutomaticProcessingPhase.READY)),
-            transcriptionSettings = TranscriptionSettings("https://example.invalid/v1", "en", "model-1", "credential-1"),
-            synthesisSettings = SynthesisSettings("https://example.invalid/v1", "model-2", "credential-2", "prompt-2"),
-        )
-        val store = LocalStateStore(file())
 
-        store.save(state)
-
-        assertEquals(10, org.json.JSONObject(file().readText()).getInt("version"))
-        assertEquals(state, store.load())
-        assertEquals(DriveSendChoice.DOCUMENTS_ONLY, store.load().driveSendChoice)
-        assertEquals(listOf(receipt), store.load().driveReceipts)
-        assertTrue(store.load().autoProcessAfterRecovery)
-        assertEquals(state.automaticProcessingRequests, store.load().automaticProcessingRequests)
-        assertEquals(state.transcriptionSettings, store.load().transcriptionSettings)
-        assertEquals(state.synthesisSettings, store.load().synthesisSettings)
-    }
-
-    @Test
-    fun `version_6_starts_without_receipts`() {
-        val state = LocalState(
-            driveEnabled = true,
-            driveAccount = "account-1",
-            knownFolders = listOf(KnownFolder("folder-1", "Synthetic", FolderOrigin.PICKED)),
-            chosenFolderId = "folder-1",
-            autoProcessAfterRecovery = true,
-            transcriptionSettings = TranscriptionSettings(language = "en", model = "kept-model"),
-            synthesisSettings = SynthesisSettings(model = "kept-synthesis"),
-        )
-        val store = LocalStateStore(file())
-        store.save(state)
-        val version6 = org.json.JSONObject(file().readText()).put("version", 6)
-        version6.remove("driveSendChoice")
-        version6.remove("driveReceipts")
-        file().writeText(version6.toString())
-
-        val loaded = store.load()
-
-        assertEquals(DriveSendChoice.ALL_FILES, loaded.driveSendChoice)
-        assertTrue(loaded.driveReceipts.isEmpty())
-        assertEquals(state.driveEnabled, loaded.driveEnabled)
-        assertEquals(state.driveAccount, loaded.driveAccount)
-        assertEquals(state.knownFolders, loaded.knownFolders)
-        assertEquals(state.chosenFolderId, loaded.chosenFolderId)
-        assertEquals(state.autoProcessAfterRecovery, loaded.autoProcessAfterRecovery)
-        assertEquals(state.transcriptionSettings, loaded.transcriptionSettings)
-        assertEquals(state.synthesisSettings, loaded.synthesisSettings)
-    }
 
     @Test
     fun `version_7_requires_drive_choice_and_receipts_without_changing_file_on_failure`() {
@@ -150,7 +74,7 @@ class LocalStateTest {
         store.save(LocalState(boxStatus = status))
 
         val json = org.json.JSONObject(file().readText())
-        assertEquals(10, json.getInt("version"))
+        assertEquals(11, json.getInt("version"))
         val raw = json.getJSONObject("boxStatus")
         assertEquals(77, raw.getInt("batteryPercent"))
         assertEquals(0xffff_ffffL, raw.getLong("totalMb"))
@@ -167,7 +91,7 @@ class LocalStateTest {
         val store = LocalStateStore(file())
         store.save(LocalState(deviceName = "boitier"))
 
-        assertEquals(10, org.json.JSONObject(file().readText()).getInt("version"))
+        assertEquals(11, org.json.JSONObject(file().readText()).getInt("version"))
         assertTrue(org.json.JSONObject(file().readText()).isNull("boxStatus"))
         org.junit.Assert.assertNull(store.load().boxStatus)
         assertEquals(LocalState(deviceName = "boitier"), store.load())
@@ -239,7 +163,7 @@ class LocalStateTest {
         store.save(LocalState(speakerNames = names))
 
         val json = org.json.JSONObject(file().readText())
-        assertEquals(10, json.getInt("version"))
+        assertEquals(11, json.getInt("version"))
         val raw = json.getJSONArray("speakerNames")
         assertEquals("Marie", raw.getJSONObject(0).getString("name"))
         assertEquals(2_000L, raw.getJSONObject(0).getLong("lastUsedAt"))
@@ -279,355 +203,22 @@ class LocalStateTest {
         assertEquals(listOf(kept, other), updated.driveReceipts)
     }
 
-    @Test fun forcedRecoveryCreatesIntentWhenAutoOff() {
-        val folder = "content://synthetic/tree-a"
-        val began = LocalState(autoProcessAfterRecovery = false).beginAutomaticRecovery("recording", folder, "request", force = true)
-        assertEquals(listOf(AutomaticProcessingRequest("request", "recording", folder, AutomaticProcessingPhase.RECOVERING)),
-            began.automaticProcessingRequests)
-        assertTrue(LocalState(autoProcessAfterRecovery = false).beginAutomaticRecovery("recording", folder, "request")
-            .automaticProcessingRequests.isEmpty())
-    }
 
-    @Test fun version6PersistsSubjectsAndAttemptMarkerAndReadsVersion5() {
-        val store = LocalStateStore(file())
-        val state = LocalState(recordingSubjects = mapOf("20261030160502" to "Sujet synthétique"),
-            transcriptionTasks = listOf(sampleTask().copy(subjectAttempted = true)))
-        store.save(state)
-        assertEquals(10, org.json.JSONObject(file().readText()).getInt("version"))
-        assertEquals(state, store.load())
-        val old = org.json.JSONObject(file().readText()).put("version", 5)
-        old.remove("autoProcessAfterRecovery")
-        old.remove("automaticProcessingRequests")
-        file().writeText(old.toString())
-        val oldState = store.load()
-        assertFalse(oldState.autoProcessAfterRecovery)
-        assertTrue(oldState.automaticProcessingRequests.isEmpty())
-        val version4 = org.json.JSONObject(file().readText()).put("version", 4)
-        version4.remove("recordingSubjects")
-        version4.remove("autoProcessAfterRecovery")
-        version4.remove("automaticProcessingRequests")
-        version4.getJSONArray("transcriptionTasks").getJSONObject(0).remove("subjectAttempted")
-        file().writeText(version4.toString())
-        val version4State = store.load()
-        assertTrue(version4State.recordingSubjects.isEmpty())
-        assertFalse(version4State.transcriptionTasks.single().subjectAttempted)
-    }
 
-    @Test
-    fun version3TasksRemainVttOnly() {
-        val phases = listOf(TranscriptionPhase.PENDING, TranscriptionPhase.TRACKING, TranscriptionPhase.SAVING, TranscriptionPhase.COMPLETED)
-        val tasks = phases.mapIndexed { index, phase -> sampleTask().copy(localId = "old-$index", phase = phase, serverId = "server-$index") }
-        val settings = TranscriptionSettings("https://example.invalid/v1", "en", "synthetic-model", "old-ref")
-        val taskJson = phases.mapIndexed { index, phase ->
-            """{"localId":"old-$index","recordingName":"20261030160502","mp3Name":"Note-20261030160502.mp3",
-                "vttName":"Note-20261030160502.vtt","folderUri":"content://test/tree","mp3Sha256":"${"a".repeat(64)}",
-                "serverAddress":"https://example.invalid/v1","encryptedKeyRef":"encrypted-key-ref","language":"fr",
-                "model":"test-model","phase":"${phase.name}","serverId":"server-$index"}"""
-        }.joinToString(",")
-        file().writeText("""{"version":3,"transcriptionSettings":{"baseUrl":"https://example.invalid/v1",
-            "language":"en","model":"synthetic-model","credentialRef":"old-ref"},"transcriptionTasks":[$taskJson]}""")
-        val loaded = LocalStateStore(file()).load()
-        assertEquals(tasks, loaded.transcriptionTasks)
-        assertTrue(loaded.transcriptionTasks.all { it.synthesis == null && it.replaceVtt })
-        assertEquals(settings, loaded.transcriptionSettings)
-        assertEquals(SynthesisSettings(), loaded.synthesisSettings)
-        assertTrue(loaded.synthesisProvenance.isEmpty())
-    }
 
-    @Test
-    fun version4RoundTripKeepsBudgetAndProvenance() {
-        val secret = "synthetic-cleartext-key"
-        val credentials = object : CredentialStore {
-            var stored = ""
-            override fun save(secret: String): String { stored = secret; return "synthetic-ref" }
-            override fun read(ref: String): String = stored
-            override fun remove(ref: String) { stored = "" }
-        }
-        val ref = credentials.save(secret)
-        assertEquals(secret, credentials.read(ref))
-        val context = SynthesisContext("https://example.invalid/v1", ref, "synthetic-model", "template {{type}}",
-            PromptMetadata("Note", "date", "2 min"), "prompt résolu", "a".repeat(64))
-        val work = SynthesisWork(SynthesisPhase.CALLING, "Note.md", false, context, 2, 120000L, "b".repeat(64), null,
-            promotionStarted = true, previousMdSha256 = "c".repeat(64))
-        val provenance = SynthesisProvenance("content://test/tree", "Note.md", "synthetic-model", "a".repeat(64), "b".repeat(64))
-        val state = LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work, replaceVtt = false)),
-            synthesisSettings = SynthesisSettings("https://example.invalid/v1", "synthetic-model", ref, "template"),
-            synthesisProvenance = listOf(provenance))
-        val store = LocalStateStore(file())
-        store.save(state)
-        assertEquals(10, org.json.JSONObject(file().readText()).getInt("version"))
-        assertEquals(state, store.load())
-        assertFalse(file().readText().contains(secret))
-    }
 
-    @Test
-    fun oldV4SynthesisDefaultsPromotionMarker() {
-        val context = SynthesisContext("https://example.invalid/v1", "ref", "model", "template",
-            PromptMetadata("Note", "date", "durée"), "prompt", "a".repeat(64))
-        val work = SynthesisWork(SynthesisPhase.SAVE_PENDING, "Note.md", false, context, 1, null, "b".repeat(64), null)
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work))))
-        val json = org.json.JSONObject(file().readText())
-        val synthesis = json.getJSONArray("transcriptionTasks").getJSONObject(0).getJSONObject("synthesis")
-        synthesis.remove("promotionStarted"); synthesis.remove("previousMdSha256")
-        file().writeText(json.toString())
-        assertEquals(work, store.load().transcriptionTasks.single().synthesis)
-    }
 
-    @Test
-    fun synthesisOnlyTaskAcceptsEmptySttAddress() {
-        val work = SynthesisWork(SynthesisPhase.SUSPENDED, "Note.md", false, null, 0, null, null, "Service non configuré")
-        val task = sampleTask().copy(phase = TranscriptionPhase.SYNTHESIZING, mp3Sha256 = "", serverAddress = "",
-            encryptedKeyRef = "", language = "", model = "", synthesis = work)
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(task)))
-        assertEquals(task, store.load().transcriptionTasks.single())
-        try {
-            store.save(LocalState(transcriptionTasks = listOf(task.copy(phase = TranscriptionPhase.PENDING))))
-            org.junit.Assert.fail("Une adresse STT vide ne doit pas être acceptée pour PENDING")
-        } catch (_: InvalidTranscriptionAddressException) { }
-    }
 
-    @Test
-    fun partiallyEmptySynthesisTaskIsNotTreatedAsMdOnly() {
-        val work = SynthesisWork(SynthesisPhase.SUSPENDED, "Note.md", false, null, 0, null, null, "Service non configuré")
-        val task = sampleTask().copy(phase = TranscriptionPhase.SYNTHESIZING, synthesis = work, model = "")
-        val store = LocalStateStore(file())
-        try { store.save(LocalState(transcriptionTasks = listOf(task))); org.junit.Assert.fail("Contexte partiel interdit") }
-        catch (_: IllegalArgumentException) { }
-        store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(phase = TranscriptionPhase.SYNTHESIZING, synthesis = work))))
-        val json = org.json.JSONObject(file().readText())
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).put("model", "")
-        file().writeText(json.toString())
-        val loaded = store.load()
-        assertTrue(loaded.transcriptionTasks.single().suspended)
-        assertEquals(TranscriptionPhase.SYNTHESIZING, loaded.transcriptionTasks.single().phase)
-        assertEquals("", loaded.transcriptionTasks.single().model)
-        store.save(loaded)
-        assertEquals(loaded, store.load())
-    }
 
-    @Test
-    fun emptyFrozenSttFieldsCannotBeWrittenForActiveTasks() {
-        val store = LocalStateStore(file())
-        val fields = listOf("mp3Sha256", "encryptedKeyRef", "language", "model")
-        for (field in fields) for (value in listOf("", "  ")) {
-            val task = when (field) {
-                "mp3Sha256" -> sampleTask().copy(mp3Sha256 = value)
-                "encryptedKeyRef" -> sampleTask().copy(encryptedKeyRef = value)
-                "language" -> sampleTask().copy(language = value)
-                else -> sampleTask().copy(model = value)
-            }
-            try {
-                store.save(LocalState(transcriptionTasks = listOf(task)))
-                org.junit.Assert.fail("Le champ $field vide doit empêcher l'écriture d'une tâche active")
-            } catch (_: IllegalArgumentException) { }
-            assertFalse(file().exists())
-        }
-    }
 
-    @Test
-    fun incompleteFrozenSttFieldsAreQuarantinedOnReadWithoutLosingTasks() {
-        val store = LocalStateStore(file())
-        val phases = listOf(TranscriptionPhase.PENDING, TranscriptionPhase.TRACKING, TranscriptionPhase.SAVING,
-            TranscriptionPhase.CANCEL_REQUESTED, TranscriptionPhase.COMPLETED, TranscriptionPhase.FAILED, TranscriptionPhase.CANCELLED)
-        val fields = listOf("mp3Sha256", "encryptedKeyRef", "language", "model")
-        for (version in listOf(3, 4)) for (field in fields) for (phase in phases) {
-            val original = sampleTask().copy(phase = phase, serverId = "server-id", progress = 0.6, error = "erreur conservée")
-            store.save(LocalState(transcriptionTasks = listOf(original), deviceName = "boitier"))
-            val json = org.json.JSONObject(file().readText()).put("version", version)
-            json.getJSONArray("transcriptionTasks").getJSONObject(0).put(field, "")
-            file().writeText(json.toString())
-            val before = file().readText()
-            val loaded = store.load()
-            assertEquals(before, file().readText())
-            assertEquals("boitier", loaded.deviceName)
-            val task = loaded.transcriptionTasks.single()
-            assertEquals(original.localId, task.localId)
-            assertEquals(phase, task.phase)
-            assertEquals(original.serverId, task.serverId)
-            assertEquals(original.progress, task.progress)
-            assertEquals(original.error, task.error)
-            assertEquals(original.serverAddress, task.serverAddress)
-            if (phase.isTerminal()) {
-                assertFalse(task.suspended)
-            } else {
-                assertTrue("$version $field $phase", task.suspended)
-                assertTrue(task.suspensionReason?.contains("transcription") == true)
-                try {
-                    store.save(loaded.copy(transcriptionTasks = listOf(task.copy(suspended = false, suspensionReason = null))))
-                    org.junit.Assert.fail("Une tâche incomplète ne doit pas être réactivée")
-                } catch (_: IllegalArgumentException) { }
-            }
-            store.save(loaded)
-            assertEquals(loaded, store.load())
-        }
-    }
 
-    @Test
-    fun locallyAbandonedIncompleteTaskRetainsMetadataAndWarningAfterReload() = kotlinx.coroutines.runBlocking {
-        val task = sampleTask().copy(phase = TranscriptionPhase.TRACKING, serverId = "server-id", progress = 0.6,
-            error = "erreur conservée", model = "", suspended = true, suspensionReason = INVALID_TASK_CONTEXT_REASON)
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(task)))
-        val repository = LocalStateRepository(store)
-        val client = object : TranscriptionClient {
-            override suspend fun submit(task: TranscriptionTask): SubmitResult = error("appel STT interdit")
-            override suspend fun get(task: TranscriptionTask): ServerTask = error("appel STT interdit")
-            override suspend fun cancel(task: TranscriptionTask): ServerTask = error("appel STT interdit")
-            override suspend fun test(settings: TranscriptionSettings) = error("appel STT interdit")
-        }
-        val credentials = object : CredentialStore {
-            override fun save(secret: String): String = error("accès clé interdit")
-            override fun read(ref: String): String = error("accès clé interdit")
-            override fun remove(ref: String) = error("accès clé interdit")
-        }
-        val coordinator = TranscriptionCoordinator(repository, client, TranscriptionSettingsManager(repository, credentials),
-            RecoverySafety(repository), verifyAudio = { false })
-        coordinator.requestCancel(task.localId)
-        val saved = store.load().transcriptionTasks.single()
-        assertEquals(task.copy(phase = TranscriptionPhase.CANCELLED, suspended = false, suspensionReason = saved.suspensionReason), saved)
-        assertTrue(saved.suspensionReason!!.contains("pas confirmé"))
-        val restarted = LocalStateRepository(store)
-        assertEquals(saved, restarted.awaitInitialized().transcriptionTasks.single())
-        assertEquals(saved, store.load().transcriptionTasks.single())
-    }
 
-    @Test
-    fun incompletePreviouslySuspendedTaskKeepsItsSuspensionReason() {
-        val original = sampleTask().copy(suspended = true, suspensionReason = "Connexion absente")
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(original)))
-        val json = org.json.JSONObject(file().readText()).put("version", 3)
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).put("language", "")
-        file().writeText(json.toString())
-        val loaded = store.load()
-        assertEquals(original.copy(language = ""), loaded.transcriptionTasks.single())
-        store.save(loaded)
-        assertEquals(loaded, store.load())
-    }
 
-    @Test
-    fun incompleteSttFieldsAndInvalidAddressStayQuarantined() {
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(serverId = "server-id"))))
-        val json = org.json.JSONObject(file().readText()).put("version", 3)
-        val task = json.getJSONArray("transcriptionTasks").getJSONObject(0)
-        task.put("serverAddress", "https://user:synthetic-secret@example.invalid/v1").put("model", "")
-        file().writeText(json.toString())
-        val loaded = store.load()
-        val blocked = loaded.transcriptionTasks.single()
-        assertTrue(blocked.suspended)
-        assertEquals("", blocked.serverAddress)
-        assertEquals("", blocked.model)
-        assertEquals("server-id", blocked.serverId)
-        assertFalse(loaded.toString().contains("synthetic-secret"))
-        store.save(loaded)
-        assertEquals(loaded, store.load())
-    }
 
-    @Test
-    fun invalidFrozenSynthesisAddressIsScrubbedAndSuspended() {
-        val store = LocalStateStore(file())
-        val context = SynthesisContext("https://example.invalid/v1", "ref", "model", "template",
-            PromptMetadata("Note", "date", "durée"), "prompt", "a".repeat(64))
-        val work = SynthesisWork(SynthesisPhase.CALLING, "Note.md", false, context, 2, 120000L, null, null)
-        val state = LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work)))
-        try {
-            store.save(state.copy(transcriptionTasks = listOf(sampleTask().copy(synthesis = work.copy(context = context.copy(baseUrl = "/v1"))))))
-            org.junit.Assert.fail("Une adresse figée relative ne doit pas être enregistrée")
-        } catch (_: InvalidTranscriptionAddressException) { }
-        store.save(state)
-        val json = org.json.JSONObject(file().readText())
-        val secret = "synthetic-address-secret"
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).getJSONObject("synthesis").getJSONObject("context")
-            .put("baseUrl", "https://user:$secret@example.invalid/v1")
-        file().writeText(json.toString())
-        val loaded = store.load()
-        val migrated = loaded.transcriptionTasks.single().synthesis!!
-        assertEquals(SynthesisPhase.SUSPENDED, migrated.phase)
-        assertEquals("", migrated.context!!.baseUrl)
-        assertTrue(migrated.suspensionReason != null)
-        assertFalse(loaded.toString().contains(secret))
-        store.save(loaded)
-        assertFalse(file().readText().contains(secret))
-        assertEquals(loaded, store.load())
-    }
 
-    @Test
-    fun invalidSynthesisAddressesDoNotReviveTerminalWork() {
-        val context = SynthesisContext("https://example.invalid/v1", "ref", "model", "template",
-            PromptMetadata("Note", "date", "durée"), "prompt", "a".repeat(64))
-        val phases = listOf(SynthesisPhase.COMPLETED, SynthesisPhase.CANCELLED)
-        val tasks = phases.map { phase -> sampleTask().copy(localId = phase.name,
-            synthesis = SynthesisWork(phase, "Note.md", false, context, 2, null, null, null)) }
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = tasks))
-        val json = org.json.JSONObject(file().readText())
-        val secret = "synthetic-secret-in-url"
-        json.put("synthesisSettings", org.json.JSONObject().put("baseUrl", "https://user:$secret@example.invalid/v1"))
-        val array = json.getJSONArray("transcriptionTasks")
-        repeat(array.length()) { array.getJSONObject(it).getJSONObject("synthesis").getJSONObject("context").put("baseUrl", "https://user:$secret@example.invalid/v1") }
-        file().writeText(json.toString())
-        val loaded = store.load()
-        assertEquals("/v1", loaded.synthesisSettings.baseUrl)
-        assertEquals(phases, loaded.transcriptionTasks.map { it.synthesis!!.phase })
-        assertTrue(loaded.transcriptionTasks.all { it.synthesis!!.context!!.baseUrl == "" })
-        assertFalse(loaded.toString().contains(secret))
-        store.save(loaded)
-        assertEquals(loaded, store.load())
-        assertFalse(file().readText().contains(secret))
-    }
 
-    @Test
-    fun missingContextIsAllowedOnlyBeforeOrAfterUnconfiguredWork() {
-        val store = LocalStateStore(file())
-        val work = SynthesisWork(SynthesisPhase.WAITING_VTT, "Note.md", false, null, 0, null, null, null)
-        for (phase in listOf(SynthesisPhase.WAITING_VTT, SynthesisPhase.SUSPENDED, SynthesisPhase.CANCELLED)) {
-            val state = LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work.copy(phase = phase))))
-            store.save(state)
-            assertEquals(state, store.load())
-        }
-        for (phase in listOf(SynthesisPhase.READY, SynthesisPhase.CALLING, SynthesisPhase.SAVE_PENDING, SynthesisPhase.COMPLETED)) {
-            try {
-                store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work.copy(phase = phase)))))
-                org.junit.Assert.fail("La phase $phase exige un contexte")
-            } catch (_: IllegalArgumentException) { }
-        }
-    }
 
-    @Test
-    fun callingWithoutContextCannotBeSavedOrLoaded() {
-        val work = SynthesisWork(SynthesisPhase.CALLING, "Note.md", false, null, 1, null, null, null)
-        val store = LocalStateStore(file())
-        try {
-            store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work))))
-            org.junit.Assert.fail("Un appel ne peut pas être enregistré sans contexte")
-        } catch (_: IllegalArgumentException) { }
-        store.save(LocalState(transcriptionTasks = listOf(sampleTask().copy(synthesis = work.copy(phase = SynthesisPhase.SUSPENDED)))))
-        val json = org.json.JSONObject(file().readText())
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).getJSONObject("synthesis").put("phase", "CALLING")
-        file().writeText(json.toString())
-        try { store.load(); org.junit.Assert.fail("Un appel sans contexte doit empêcher le chargement") }
-        catch (_: org.json.JSONException) { }
-    }
 
-    @Test
-    fun unknownSynthesisPhaseFailsLoadingWithoutChangingFile() {
-        val store = LocalStateStore(file())
-        store.save(LocalState(transcriptionTasks = listOf(sampleTask())))
-        val json = org.json.JSONObject(file().readText()).put("version", 4)
-        json.getJSONArray("transcriptionTasks").getJSONObject(0).put("synthesis", org.json.JSONObject()
-            .put("phase", "FUTURE_PHASE").put("mdName", "Note.md").put("replaceMd", false)
-            .put("context", org.json.JSONObject.NULL).put("attempts", 0))
-        file().writeText(json.toString())
-        val before = file().readText()
-        try {
-            store.load()
-            org.junit.Assert.fail("Une phase MD inconnue doit empêcher le chargement")
-        } catch (_: org.json.JSONException) { }
-        assertEquals(before, file().readText())
-    }
 
     @Test
     fun `l'etat se relit a l'identique`() {
@@ -722,26 +313,6 @@ class LocalStateTest {
         assertTrue(failures.isEmpty())
         assertTrue(store.load() in states)
     }
-    @Test
-    fun `migration v2 et aller retour des phases et erreurs sans cle en clair`() {
-        file().writeText("""{"version":2,"deviceName":"boitier","theme":"DARK","errors":{"N":{"RECOVER":"coupure"}}}""")
-        val store = LocalStateStore(file())
-        val old = store.load()
-        assertEquals("boitier", old.deviceName)
-        assertEquals(ThemeChoice.DARK, old.theme)
-        assertEquals(emptyList<TranscriptionTask>(), old.transcriptionTasks)
-        val tasks = TranscriptionPhase.entries.mapIndexed { i, phase ->
-            sampleTask().copy(localId = "task-$i", phase = phase, serverId = if (i % 2 == 0) "server-$i" else null,
-                progress = if (i % 2 == 0) i / 10.0 else null, error = if (i == 7) "erreur serveur" else null,
-                suspended = i == 3, suspensionReason = if (i == 3) "connexion absente" else null)
-        }
-        val state = old.copy(transcriptionTasks = tasks).withError("N", Step.TRANSCRIBE, "erreur")
-        store.save(state)
-        assertEquals(state, LocalStateStore(file()).load())
-        assertTrue(file().readText().contains("encrypted-key-ref"))
-        assertFalse(file().readText().contains("cleartext-api-key"))
-        assertTrue(file().readText().contains("\"version\": 10"))
-    }
 
     @Test
     fun `echec du renommage conserve le fichier et ne publie pas le changement`() {
@@ -756,26 +327,6 @@ class LocalStateTest {
         assertEquals(before, file().readText())
         assertEquals("ancien", repository.state.value!!.deviceName)
     }
-    @Test
-    fun `modifications concurrentes des reglages et de la tache sont conservees`() {
-        val repository = LocalStateRepository(LocalStateStore(file()))
-        val failures = ConcurrentLinkedQueue<Throwable>()
-        val start = java.util.concurrent.CountDownLatch(1)
-        val threads = listOf(
-            Thread { try { start.await(); kotlinx.coroutines.runBlocking {
-                repository.updateDurably { it.copy(theme = ThemeChoice.DARK) }
-            } } catch (e: Throwable) { failures.add(e) } },
-            Thread { try { start.await(); kotlinx.coroutines.runBlocking {
-                repository.updateDurably { it.copy(transcriptionTasks = listOf(sampleTask())) }
-            } } catch (e: Throwable) { failures.add(e) } },
-        )
-        threads.forEach { it.start() }; start.countDown(); threads.forEach { it.join() }
-        assertTrue(failures.toString(), failures.isEmpty())
-        val restored = LocalStateStore(file()).load()
-        assertEquals(ThemeChoice.DARK, restored.theme)
-        assertEquals(listOf(sampleTask()), restored.transcriptionTasks)
-        assertEquals(restored, repository.state.value)
-    }
 
     @Test
     fun `une mise a jour durable identique confirme aussi une ecriture`() {
@@ -785,17 +336,6 @@ class LocalStateTest {
             org.junit.Assert.fail("l'ecriture doit echouer")
         } catch (_: java.io.IOException) { }
         assertFalse(file().exists())
-    }
-    @Test
-    fun `une progression fractionnaire et une progression nulle se relisent sans perte`() {
-        val store = LocalStateStore(file())
-        val state = LocalState(transcriptionTasks = listOf(
-            sampleTask().copy(progress = 0.35), sampleTask().copy(localId = "null"),
-            sampleTask().copy(localId = "zero", progress = 0.0), sampleTask().copy(localId = "one", progress = 1.0),
-        ))
-        store.save(state)
-        assertEquals(0.35, org.json.JSONObject(file().readText()).getJSONArray("transcriptionTasks").getJSONObject(0).getDouble("progress"), 0.0)
-        assertEquals(state, LocalStateStore(file()).load())
     }
 
     @Test
@@ -834,32 +374,6 @@ class LocalStateTest {
         assertEquals(result, LocalStateStore(file()).load())
     }
 
-    @Test
-    fun `les mises a jour ordinaires et durables restent ordonnees et ne perdent aucune mutation`() = kotlinx.coroutines.runBlocking {
-        val entered = java.util.concurrent.CountDownLatch(1)
-        val release = java.util.concurrent.CountDownLatch(1)
-        var calls = 0
-        val repo = LocalStateRepository(LocalStateStore(file(), rename = { from, to ->
-            if (++calls == 1) { entered.countDown(); release.await(5, java.util.concurrent.TimeUnit.SECONDS) }
-            from.renameTo(to)
-        }))
-        val first = repo.update { it.copy(deviceName = "A") }
-        assertTrue(entered.await(3, java.util.concurrent.TimeUnit.SECONDS))
-        assertEquals(null, repo.state.value!!.deviceName)
-        val second = repo.update { it.copy(deviceName = it.deviceName + "B") }
-        val durable = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            repo.updateDurably { it.copy(transcriptionTasks = listOf(sampleTask())) }
-        }
-        val last = repo.update { it.copy(deviceName = it.deviceName + "C") }
-        try { assertFalse(durable.isCompleted) } finally { release.countDown() }
-        first.await().getOrThrow(); second.await().getOrThrow()
-        assertEquals("AB", durable.await().deviceName)
-        val result = last.await().getOrThrow()
-        assertEquals("ABC", result.deviceName)
-        assertEquals(listOf(sampleTask()), result.transcriptionTasks)
-        assertEquals(result, repo.state.value)
-        assertEquals(result, LocalStateStore(file()).load())
-    }
 
     @Test
     fun `une erreur durable empeche son effet dependant et laisse passer les changements suivants`() = kotlinx.coroutines.runBlocking {
@@ -880,108 +394,9 @@ class LocalStateTest {
         assertEquals(next, LocalStateStore(file()).load())
         assertEquals(null, next.deviceName)
     }
-    @Test
-    fun `les modifications ordinaires concurrentes sont toutes conservees`() = kotlinx.coroutines.runBlocking {
-        val repo = LocalStateRepository(LocalStateStore(file()))
-        val start = java.util.concurrent.CountDownLatch(1)
-        val writes = ConcurrentLinkedQueue<kotlinx.coroutines.Deferred<Result<LocalState>>>()
-        val threads = (0 until 16).map { i ->
-            Thread {
-                start.await()
-                writes.add(repo.update { it.withError("N$i", Step.RECOVER, "erreur") })
-            }
-        }
-        threads.forEach { it.start() }; start.countDown(); threads.forEach { it.join() }
-        writes.forEach { it.await().getOrThrow() }
-        val result = repo.updateDurably { it.copy(transcriptionTasks = listOf(sampleTask())) }
-        assertEquals((0 until 16).map { "N$it" }.toSet(), result.errors.keys)
-        assertEquals(result, LocalStateStore(file()).load())
-    }
 
-    @Test fun `lecture migre en memoire sans toucher au fichier`() {
-        val store = LocalStateStore(file())
-        val valid = sampleTask()
-        store.save(LocalState(deviceName = "boitier", transcriptionTasks = listOf(valid, valid.copy(localId = "ancien"))))
-        val old = org.json.JSONObject(file().readText())
-        val secret = "synthetic-legacy-secret"
-        val invalid = "https://user:$secret@example.invalid/v1?key=$secret"
-        old.put("transcriptionSettings", org.json.JSONObject().put("baseUrl", invalid)
-            .put("language", "en").put("model", "old-model").put("credentialRef", "kept-ref"))
-        old.getJSONArray("transcriptionTasks").getJSONObject(1).put("serverAddress", invalid)
-        file().writeText(old.toString())
-        val before = file().readBytes()
-        val loaded = store.load()
-        assertTrue(before.contentEquals(file().readBytes()))
-        assertFalse(File(tmp.root, "state.json.tmp").exists())
-        assertFalse(File(tmp.root, "state.json.bad").exists())
-        assertEquals("/v1", loaded.transcriptionSettings.baseUrl)
-        assertEquals("en", loaded.transcriptionSettings.language)
-        assertEquals("old-model", loaded.transcriptionSettings.model)
-        assertEquals("kept-ref", loaded.transcriptionSettings.credentialRef)
-        assertTrue(loaded.transcriptionAddressNeedsReview)
-        assertEquals(valid, loaded.transcriptionTasks.first())
-        val blocked = loaded.transcriptionTasks.last()
-        assertEquals("", blocked.serverAddress)
-        assertTrue(blocked.suspended)
-        assertEquals(INVALID_TASK_ADDRESS_REASON, blocked.suspensionReason)
-        assertEquals(valid.encryptedKeyRef, blocked.encryptedKeyRef)
-        assertFalse(loaded.toString().contains(secret))
-        store.save(loaded.copy(theme = ThemeChoice.DARK))
-        assertFalse(file().readText().contains(secret))
-        assertEquals(loaded.copy(theme = ThemeChoice.DARK), store.load())
-    }
 
-    @Test fun `migration des adresses conserve les phases et les champs terminaux`() {
-        val store = LocalStateStore(file())
-        val phases = TranscriptionPhase.entries
-        val originals = phases.mapIndexed { index, phase ->
-            sampleTask().copy(localId = "phase-$index", phase = phase, serverId = "server-$index",
-                progress = 0.6, error = "erreur conservée", suspended = phase == TranscriptionPhase.FAILED,
-                suspensionReason = if (phase == TranscriptionPhase.FAILED) "ancien motif" else null)
-        }
-        store.save(LocalState(transcriptionTasks = originals))
-        val old = org.json.JSONObject(file().readText())
-        val secret = "synthetic-address-migration-secret"
-        val tasks = old.getJSONArray("transcriptionTasks")
-        phases.forEachIndexed { i, _ ->
-            tasks.getJSONObject(i).put("serverAddress", if (i % 2 == 0) "https://example.invalid" else "https://user:$secret@example.invalid/v1")
-        }
-        file().writeText(old.toString())
-        val before = file().readText()
-        val loaded = store.load()
-        assertEquals(before, file().readText())
-        val terminal = setOf(TranscriptionPhase.COMPLETED, TranscriptionPhase.FAILED, TranscriptionPhase.CANCELLED)
-        originals.zip(loaded.transcriptionTasks).forEach { (original, migrated) ->
-            val expected = if (original.phase in terminal) original.copy(serverAddress = "")
-                else original.copy(serverAddress = "", suspended = true, suspensionReason = INVALID_TASK_ADDRESS_REASON)
-            assertEquals(original.phase.name, expected, migrated)
-        }
-        assertFalse(loaded.toString().contains(secret))
-        val messages = transcriptionTaskSettingsMessages(loaded.transcriptionTasks)
-        assertEquals(phases.size - terminal.size, messages.size)
-        assertTrue(messages.all { it.contains("crée une nouvelle tâche") })
-        store.save(loaded.copy(theme = ThemeChoice.DARK))
-        assertFalse(file().readText().contains(secret))
-        assertEquals(loaded.copy(theme = ThemeChoice.DARK), store.load())
-    }
 
-    @Test fun `une ancienne suspension erronee de migration terminale est retiree`() {
-        val store = LocalStateStore(file())
-        val phases = listOf(TranscriptionPhase.COMPLETED, TranscriptionPhase.FAILED, TranscriptionPhase.CANCELLED)
-        val tasks = phases.map { sampleTask().copy(localId = it.name, phase = it) }
-        store.save(LocalState(transcriptionTasks = tasks))
-        val old = org.json.JSONObject(file().readText())
-        val array = old.getJSONArray("transcriptionTasks")
-        phases.forEachIndexed { i, _ ->
-            array.getJSONObject(i).put("serverAddress", "").put("suspended", true)
-                .put("suspensionReason", INVALID_TASK_ADDRESS_REASON)
-        }
-        file().writeText(old.toString())
-        val migrated = store.load()
-        assertEquals(tasks.map { it.copy(serverAddress = "") }, migrated.transcriptionTasks)
-        store.save(migrated)
-        assertEquals(migrated, store.load())
-    }
 
 
     private val previousDefaultPrompt = """Rédige une synthèse fidèle en français à partir de la transcription.
@@ -995,18 +410,5 @@ Date : {{date}}
 Durée : {{duree}}
 Intervenants : {{intervenants}}"""
 
-    @Test fun `un prompt identique a l'ancien defaut suit le nouveau defaut`() {
-        assertTrue(previousDefaultPrompt != DEFAULT_SYNTHESIS_PROMPT)
-        val store = LocalStateStore(file())
-        store.save(LocalState(synthesisSettings = SynthesisSettings(model = "m", prompt = previousDefaultPrompt)))
-        assertEquals(SynthesisSettings(model = "m", prompt = DEFAULT_SYNTHESIS_PROMPT), store.load().synthesisSettings)
-    }
 
-    @Test fun `un prompt personnalise ne change jamais`() {
-        val store = LocalStateStore(file())
-        for (custom in listOf("Mon prompt {{type}}", previousDefaultPrompt + "\n", previousDefaultPrompt.replace("Résumé", "Bilan"), DEFAULT_SYNTHESIS_PROMPT)) {
-            store.save(LocalState(synthesisSettings = SynthesisSettings(prompt = custom)))
-            assertEquals(custom, store.load().synthesisSettings.prompt)
-        }
-    }
 }

@@ -14,7 +14,8 @@ enum class FetchAction {
     /** Déjà refusé et inchangé depuis (même identifiant, même somme md5). */ UNCHANGED,
 }
 
-data class FetchPlanItem(val kind: FileKind, val action: FetchAction, val file: DriveFile?)
+/** [replace] : le fichier local de ce type est remplacé (l'ancien passe en `.old`) ; seul « Refaire la synthèse » le demande. */
+data class FetchPlanItem(val kind: FileKind, val action: FetchAction, val file: DriveFile?, val replace: Boolean = false)
 
 /** Choix des fichiers à récupérer, provenance et état. Sans dépendance Android. */
 object AssistantFetch {
@@ -24,10 +25,13 @@ object AssistantFetch {
      * Un élément par type de document. Le nom cherché est exactement celui que le message impose à l'assistant :
      * `<Type>-<AAAAMMJJHHMMSS>.vtt` ou `.md`. Un fichier local de ce type n'est jamais remplacé.
      */
-    fun plan(recording: Recording, remote: List<DriveFile>, issues: List<AssistantIssue>): List<FetchPlanItem> = kinds.map { kind ->
-        if (kind in recording.phoneFiles) return@map FetchPlanItem(kind, FetchAction.SKIP_LOCAL, null)
+    fun plan(
+        recording: Recording, remote: List<DriveFile>, issues: List<AssistantIssue>, request: AssistantRequest? = null,
+    ): List<FetchPlanItem> = kinds.map { kind ->
+        val snapshot = request?.replaceMd?.takeIf { kind == FileKind.MD }
+        if (kind in recording.phoneFiles && snapshot == null) return@map FetchPlanItem(kind, FetchAction.SKIP_LOCAL, null)
         val fileName = RecordName.fileName(recording.type, recording.name, kind)
-        val matching = remote.filter { it.name == fileName }
+        val matching = remote.filter { it.name == fileName && (snapshot == null || DriveFileRef(it.id, it.md5Checksum) !in snapshot) }
         if (matching.size > 1) return@map FetchPlanItem(kind, FetchAction.CONFLICT, null)
         val file = matching.singleOrNull() ?: return@map FetchPlanItem(kind, FetchAction.MISSING, null)
         val action = when {
@@ -38,7 +42,13 @@ object AssistantFetch {
             } -> FetchAction.UNCHANGED
             else -> FetchAction.DOWNLOAD
         }
-        FetchPlanItem(kind, action, file.takeIf { action == FetchAction.DOWNLOAD })
+        FetchPlanItem(kind, action, file.takeIf { action == FetchAction.DOWNLOAD }, replace = snapshot != null && action == FetchAction.DOWNLOAD)
+    }
+
+    /** Les `<nom>.md` présents sur Drive, à garder dans la demande « Refaire la synthèse » : aucun d'eux ne compte comme le nouveau MD. */
+    fun snapshotOf(recording: Recording, remote: List<DriveFile>): List<DriveFileRef> {
+        val mdName = RecordName.fileName(recording.type, recording.name, FileKind.MD)
+        return remote.filter { it.name == mdName }.map { DriveFileRef(it.id, it.md5Checksum) }
     }
 
     /**
@@ -85,13 +95,13 @@ object AssistantFetch {
         val copied = outcome.fetched.map { it.kind }
         if (copied.isNotEmpty()) {
             parts += when {
-                copied.size == 2 -> "VTT et MD copiés depuis Drive."
-                else -> "${copied.single().label()} copié depuis Drive."
+                copied.size == 2 -> "Transcription et synthèse copiées depuis Drive."
+                else -> "${copied.single().label()} copiée depuis Drive."
             }
         }
         outcome.rejected.forEach {
-            parts += if (it.kind == FileKind.VTT) "Le VTT de l'assistant est invalide : ${it.reason} Il n'a pas été copié."
-            else "Le MD de l'assistant n'a pas été copié : ${it.reason}"
+            parts += if (it.kind == FileKind.VTT) "La transcription de l'assistant est invalide : ${it.reason} Elle n'a pas été copiée."
+            else "La synthèse de l'assistant n'a pas été copiée : ${it.reason}"
         }
         outcome.failures.firstOrNull()?.let { parts += "Récupération impossible : $it" }
         if (parts.isNotEmpty()) return parts.joinToString(" ")
@@ -101,13 +111,13 @@ object AssistantFetch {
             FetchAction.UNSUPPORTED in actions ->
                 "Un fichier de l'assistant est un Google Document converti. Demande-lui de le déposer en texte, sans conversion."
             FetchAction.EMPTY in actions -> "Un fichier de l'assistant est encore vide."
-            actions.all { it == FetchAction.SKIP_LOCAL } -> "Le VTT et le MD sont déjà sur le téléphone."
+            actions.all { it == FetchAction.SKIP_LOCAL } -> "La transcription et la synthèse sont déjà sur le téléphone."
             actions.all { it == FetchAction.MISSING || it == FetchAction.SKIP_LOCAL } -> "Aucun fichier de l'assistant sur Drive pour l'instant."
             else -> "Aucun nouveau fichier à copier."
         }
     }
 
-    private fun FileKind.label() = if (this == FileKind.VTT) "VTT" else "MD"
+    private fun FileKind.label() = if (this == FileKind.VTT) "Transcription" else "Synthèse"
 
     /** Enregistre le résultat : documents et preuves d'envoi, raisons des refus, et fin de l'attente quand VTT et MD sont tous deux sur le téléphone. */
     fun apply(local: LocalState, recording: Recording, request: AssistantRequest?, outcome: FetchOutcome, destination: DriveDestination): LocalState {
@@ -125,14 +135,17 @@ object AssistantFetch {
                 .filterNot { it.recordingName == recording.name && it.driveFileId == rejection.file.id } +
                 AssistantIssue(recording.name, rejection.file.id, rejection.file.md5Checksum, rejection.reason, rejection.kind))
         }
+        outcome.fetched.firstNotNullOfOrNull { f -> f.subject?.takeIf { f.kind == FileKind.MD } }?.let { subject ->
+            state = state.copy(recordingSubjects = state.recordingSubjects + (recording.name to subject))
+        }
         val arrived = outcome.fetched.map { it.kind }.toSet()
-        val complete = kinds.all { it in recording.phoneFiles || it in arrived }
+        val complete = if (request?.replaceMd != null) FileKind.MD in arrived else kinds.all { it in recording.phoneFiles || it in arrived }
         return if (complete) state.withoutAssistantRequest(recording.name) else state
     }
 }
 
-/** Fichier copié sur le téléphone. */
-data class FetchedFile(val kind: FileKind, val fileName: String, val driveFileId: String, val sha256: String)
+/** Fichier copié sur le téléphone. [subject] : le titre `# …` d'un MD, s'il en a un. */
+data class FetchedFile(val kind: FileKind, val fileName: String, val driveFileId: String, val sha256: String, val subject: String? = null)
 
 /** Fichier de l'assistant refusé, avec la raison affichée sur la fiche. */
 data class FetchRejection(val kind: FileKind, val file: DriveFile, val reason: String)
@@ -178,17 +191,17 @@ class AssistantFetchJob(
                 continue
             }
             try {
-                if (store.list().any { it.fileName == fileName }) {
+                if (!item.replace && store.list().any { it.fileName == fileName }) {
                     journal.add(Source.ASSISTANT, "$fileName : un fichier local existe déjà, rien n'est remplacé")
                     continue
                 }
-                write(fileName, bytes)
+                write(fileName, bytes, item.replace)
             } catch (e: PhoneStoreException) {
                 journal.error(Source.ASSISTANT, "$fileName : ${e.journalText}")
                 failures += "$fileName : ${e.message}"
                 continue
             }
-            fetched += FetchedFile(item.kind, fileName, file.id, sha256(bytes))
+            fetched += FetchedFile(item.kind, fileName, file.id, sha256(bytes), if (item.kind == FileKind.MD) RecordingSubject.fromBytes(bytes) else null)
             journal.add(Source.ASSISTANT, "$fileName copié depuis Drive")
         }
         return FetchOutcome(fetched, rejected, failures)
@@ -210,11 +223,11 @@ class AssistantFetchJob(
         }
     }
 
-    private fun write(fileName: String, bytes: ByteArray) {
+    private fun write(fileName: String, bytes: ByteArray, replace: Boolean) {
         val temp = File.createTempFile("assistant-", ".tmp", cacheDir)
         try {
             temp.writeBytes(bytes)
-            store.writeGuarded(fileName, temp, replace = false) { promote -> promote() }
+            store.writeGuarded(fileName, temp, replace) { promote -> promote() }
         } finally {
             temp.delete()
         }

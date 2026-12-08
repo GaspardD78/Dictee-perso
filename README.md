@@ -1,6 +1,6 @@
 # Dictée
 
-Dictée is an Android app that downloads the recordings of a MECHEN V05 voice recorder over Bluetooth Low Energy, stores them in a folder on the phone and can upload them to a Google Drive folder. Transcription and summarization are planned for later versions. It is an independent project with no affiliation to MECHEN or to the publisher of the DOWAY app.
+Dictée is an Android app that downloads the recordings of a MECHEN V05 voice recorder over Bluetooth Low Energy, stores them in a folder on the phone and can upload them to a Google Drive folder. Transcription and summarization are done by the user's own AI assistant (Claude or Gemini), launched from the app. It is an independent project with no affiliation to MECHEN or to the publisher of the DOWAY app.
 
 ## Ce que fait l'application
 
@@ -8,11 +8,11 @@ Dictée récupère par Bluetooth les enregistrements d'un enregistreur MECHEN V0
 
 L'application réunit les enregistrements du boîtier, du téléphone et de Drive dans une même liste groupée par jour. Elle permet d'écouter un enregistrement et garde un journal des échanges avec le boîtier.
 
-En complément de la transcription par serveur, « Traiter avec Claude » et « Traiter avec Gemini » ouvrent Chrome avec un message prérempli : l'assistant lit le MP3 dans Drive et y dépose le VTT et le MD, que l'application récupère ensuite. Les modèles de message se règlent dans Réglages, rubrique Assistants.
+« Traiter avec Claude » ou « Traiter avec Gemini » fait tout en un geste : l'application récupère le MP3 sur le boîtier si besoin, l'envoie sur Drive, copie un message et ouvre Chrome. L'assistant lit le MP3 et dépose la transcription (VTT) et la synthèse (MD) dans le même dossier Drive ; l'application les récupère seule et prévient quand elles sont prêtes. Plusieurs enregistrements peuvent être traités avec un seul message. L'assistant par défaut, le prompt de synthèse, le glossaire et les messages se règlent dans Réglages, rubrique Traitement.
 
 ## État
 
-La version actuelle est la 0.3.x. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal et la transcription en VTT en arrière-plan sont disponibles. La synthèse est prévue dans une prochaine version. [docs/specification.md](docs/specification.md) décrit la version livrée.
+La version actuelle est la 0.14.0. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
 
 ## Matériel
 
@@ -20,9 +20,9 @@ L'application est testée avec un MECHEN V05. Elle demande Android 12 (API 31) o
 
 ## Vie privée
 
-L'application n'a pas de serveur à elle. Les fichiers restent sur le téléphone et dans le Google Drive de l'utilisateur. La transcription envoie l'audio au seul endpoint que l'utilisateur choisit dans Réglages. L'envoi vers Drive utilise le droit `drive.file`, qui limite l'application aux fichiers et aux dossiers qu'elle a créés ou que l'utilisateur a ouverts avec elle.
+L'application n'a pas de serveur à elle. Les fichiers restent sur le téléphone et dans le Google Drive de l'utilisateur. L'envoi vers Drive utilise le droit `drive.file`, qui limite l'application aux fichiers et aux dossiers qu'elle a créés ou que l'utilisateur a ouverts avec elle.
 
-Les boutons « Traiter avec Claude / Gemini » et « Vérifier sur Drive » demandent en plus, une seule fois et au premier usage, le droit `drive.readonly`. Avec ce droit, l'application pourrait lire tout le Drive, mais elle ne lit que le dossier choisi. Le traitement par assistant ne passe pas par un serveur de l'application : le MP3 est lu dans Drive par Anthropic (Claude) ou par Google (Gemini), selon le bouton choisi. Le message et l'adresse ouverte restent dans le presse-papiers (marqué sensible) et dans l'historique de Chrome ; le journal de l'application ne garde que le nom de l'assistant et du fichier.
+Les actions « Traiter avec… » et « Vérifier maintenant » demandent en plus, une seule fois et au premier usage, le droit `drive.readonly`. Avec ce droit, l'application pourrait lire tout le Drive, mais elle ne lit que le dossier choisi. Le traitement par assistant ne passe pas par un serveur de l'application : le MP3 est lu dans Drive par Anthropic (Claude) ou par Google (Gemini), selon l'assistant choisi. Le message et l'adresse ouverte restent dans le presse-papiers (marqué sensible) et dans l'historique de Chrome ; le journal de l'application ne garde que le nom de l'assistant et du fichier.
 
 ## Installer
 

@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -61,9 +62,7 @@ sealed class Screen {
     data class Detail(val name: String) : Screen()
     data object Settings : Screen()
     data object BoxSettings : Screen()
-    data object SynthesisSettings : Screen()
-    data object AssistantsSettings : Screen()
-    data object TranscriptionSettings : Screen()
+    data object TreatmentSettings : Screen()
     data object StorageSettings : Screen()
     data object Prompt : Screen()
     data object DriveFolders : Screen()
@@ -99,7 +98,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         lifecycleScope.launch { model.requests.collect { handle(it) } }
+        openRecordingFrom(intent)
         setContent { Root() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openRecordingFrom(intent)
+    }
+
+    /** La notification « Transcription et synthèse prêtes » ouvre la fiche de l'enregistrement. */
+    private fun openRecordingFrom(intent: Intent?) {
+        val name = intent?.getStringExtra(AssistantNotifier.EXTRA_RECORDING) ?: return
+        intent.removeExtra(AssistantNotifier.EXTRA_RECORDING)
+        if (stack.lastOrNull() != Screen.Detail(name)) stack.add(Screen.Detail(name))
     }
 
     override fun onStart() {
@@ -237,6 +249,14 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
         popScreen(stack, screen)?.let { closed -> saveable.removeState(closed.toString()) }
     }
     BackHandler(enabled = stack.size > 1, onBack = back)
+    ui.help?.let { help -> top.supergeoff.dictee.ui.AssistantHelpSheet(help.canContinue, model::confirmHelp, model::dismissHelp) }
+    // Un refus du parcours qui demande l'envoi vers Drive mène aux réglages de Drive, une seule fois.
+    LaunchedEffect(ui.settingsRequest) {
+        if (ui.settingsRequest) {
+            model.dismissSettingsRequest()
+            if (stack.last() !is Screen.StorageSettings) push(Screen.StorageSettings)
+        }
+    }
     saveable.SaveableStateProvider(screen.toString()) {
         when (screen) {
             Screen.Home ->
@@ -245,10 +265,8 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
                 } else {
                     RecordingsScreen(ui, model, onOpen = { push(Screen.Detail(it)) }, onSettings = { push(Screen.Settings) })
                 }
-            is Screen.Detail -> RecordingScreen(ui, screen.name, model, back, onSettings = { destination ->
-                push(SettingsRoutes.screen(destination))
-            })
-            Screen.Settings, Screen.BoxSettings, Screen.SynthesisSettings, Screen.AssistantsSettings, Screen.TranscriptionSettings, Screen.StorageSettings -> SettingsScreen(
+            is Screen.Detail -> RecordingScreen(ui, screen.name, model, back)
+            Screen.Settings, Screen.BoxSettings, Screen.TreatmentSettings, Screen.StorageSettings -> SettingsScreen(
                 ui = ui,
                 model = model,
                 onBack = back,
@@ -259,7 +277,7 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
                 page = checkNotNull(SettingsRoutes.page(screen)),
                 onPage = { page -> push(SettingsRoutes.screen(page)) },
             )
-            Screen.Prompt -> PromptScreen(model.synthesisForm, back)
+            Screen.Prompt -> PromptScreen(model.treatmentForm, back)
             Screen.DriveFolders -> DriveFolderScreen(ui, model, back)
             Screen.Journal -> JournalScreen(model, back)
         }

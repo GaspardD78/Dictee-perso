@@ -43,39 +43,8 @@ object AssistantLaunch {
     }
 
     /** Ligne du journal : l'assistant et le nom du fichier, jamais le message ni l'adresse. */
-    fun journalLine(assistant: Assistant, mp3FileName: String): String = "${assistant.label} : $mp3FileName"
-}
+    fun journalLine(assistant: Assistant, fileName: String): String = "${assistant.label} : $fileName"
 
-/** Résultat du contrôle avant de lancer un assistant. */
-sealed class AssistantStart {
-    /** Le MP3 est dans le dossier Drive courant : [mp3] donne son identifiant pour le lien. */
-    data class Ready(val mp3: DriveFile) : AssistantStart()
-
-    /** Le MP3 est sur le téléphone mais pas dans le dossier Drive courant : l'envoi est proposé d'abord. */
-    data object NeedsUpload : AssistantStart()
-
-    data class Refused(val reason: String) : AssistantStart()
-
-    companion object {
-        /**
-         * La preuve que le MP3 est sur Drive pour la destination courante est son entrée dans la liste du dossier choisi.
-         * Les MP3 n'ont pas de preuve d'envoi enregistrée : seuls les VTT et MD en ont.
-         */
-        fun check(recording: Recording, local: LocalState, drive: DriveListing?): AssistantStart {
-            if (!local.driveEnabled) return Refused("Active l'envoi vers Drive dans les réglages.")
-            val busy = local.transcriptionTasks.any {
-                it.recordingName == recording.name && !it.phase.isTerminal() && !it.suspended
-            }
-            if (busy) return Refused("Un traitement est déjà en cours sur cet enregistrement.")
-            if (local.assistantRequests.any { it.recordingName == recording.name }) {
-                return Refused("Une attente est déjà ouverte. Annule-la d'abord.")
-            }
-            val names = setOf("${recording.name}.mp3") + RecordType.entries.map { RecordName.fileName(it, recording.name, FileKind.MP3) }
-            val onDrive = drive?.entries.orEmpty().filter { it.name in names }
-            if (onDrive.size > 1) return Refused("Plusieurs MP3 portent ce nom dans le dossier Drive.")
-            onDrive.singleOrNull()?.let { return Ready(it) }
-            return if (FileKind.MP3 in recording.phoneFiles) NeedsUpload
-            else Refused("Le MP3 n'est ni sur le téléphone ni sur Drive.")
-        }
-    }
+    /** Ligne du journal d'un lot : l'assistant et le nombre de fichiers. */
+    fun batchJournalLine(assistant: Assistant, count: Int): String = "${assistant.label} : lot de $count fichiers"
 }

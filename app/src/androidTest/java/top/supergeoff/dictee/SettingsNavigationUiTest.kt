@@ -11,9 +11,9 @@ class SettingsNavigationUiTest {
     @Test fun settingsHomeOpensEachDedicatedPageWithoutEmbeddingForms() {
         var selected: SettingsPage? = null
         compose.setContent { DicteeTheme(false) { SettingsHomeSections(ThemeChoice.SYSTEM, {}, {}, { selected = it }) } }
-        compose.onNodeWithText("Adresse du serveur (/v1)").assertDoesNotExist()
+        compose.onNodeWithText("Prompt de synthèse").assertDoesNotExist()
         for ((title, page) in listOf("Boîtier" to SettingsPage.BOX, "Stockage et Google Drive" to SettingsPage.STORAGE,
-            "Transcription" to SettingsPage.TRANSCRIPTION, "Synthèse" to SettingsPage.SYNTHESIS)) {
+            "Traitement" to SettingsPage.TREATMENT)) {
             compose.onNodeWithText(title).performClick()
             compose.runOnIdle { Assert.assertEquals(page, selected) }
         }

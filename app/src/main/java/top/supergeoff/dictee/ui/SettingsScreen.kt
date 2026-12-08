@@ -46,12 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.KeyboardType
-import top.supergeoff.dictee.transcriptionTaskSettingsMessages
 import top.supergeoff.dictee.SpeakerName
 import top.supergeoff.dictee.SpeakerNames
-import top.supergeoff.dictee.TranscriptionSettingsForm
-import top.supergeoff.dictee.SynthesisSettings
-import top.supergeoff.dictee.SynthesisSettingsForm
 import androidx.compose.ui.unit.dp
 import top.supergeoff.dictee.AppModel
 import top.supergeoff.dictee.BOX_BACKLIGHT_CHOICES
@@ -60,7 +56,10 @@ import top.supergeoff.dictee.BOX_NOISE_CHOICES
 import top.supergeoff.dictee.BoxSetting
 import top.supergeoff.dictee.BuildConfig
 import top.supergeoff.dictee.DriveClient
+import top.supergeoff.dictee.Assistant
+import top.supergeoff.dictee.MessageKind
 import top.supergeoff.dictee.LocalState
+import top.supergeoff.dictee.TreatmentForm
 import top.supergeoff.dictee.R
 import top.supergeoff.dictee.ThemeChoice
 import top.supergeoff.dictee.UiState
@@ -75,8 +74,7 @@ import top.supergeoff.dictee.storageLabel
 
 /** Une rubrique par écran, sans formulaire imbriqué sur la page principale. */
 enum class SettingsPage(val title: String) {
-    HOME("Réglages"), BOX("Boîtier"), STORAGE("Stockage et Google Drive"), TRANSCRIPTION("Transcription"), SYNTHESIS("Synthèse"),
-    ASSISTANTS("Assistants")
+    HOME("Réglages"), BOX("Boîtier"), STORAGE("Stockage et Google Drive"), TREATMENT("Traitement")
 }
 
 private val SegmentShape = RoundedCornerShape(Tokens.RADIUS_INNER_DP.dp)
@@ -85,7 +83,7 @@ private val SegmentShape = RoundedCornerShape(Tokens.RADIUS_INNER_DP.dp)
 private val Themes = listOf(ThemeChoice.LIGHT to "Clair", ThemeChoice.DARK to "Sombre", ThemeChoice.SYSTEM to "Système")
 
 /**
- * Réglages découpés en rubriques, dont les services de transcription et de synthèse indépendants.
+ * Réglages découpés en rubriques.
  * L'écran n'affiche que [ui] ; ce que demandent les boutons passe par [model] ou par les rappels de l'activité.
  */
 @Composable
@@ -117,11 +115,10 @@ fun SettingsScreen(
                     StorageSection(ui.phoneFolder, busy = ui.recovering || ui.sending, onChange = model::choosePhoneFolder)
                     DriveSection(ui.local, model, onDriveFolders)
                 }
-                SettingsPage.TRANSCRIPTION -> TranscriptionSection(
-                    ui.local, model.transcriptionForm, model::setAutoProcessAfterRecovery, model::renameSpeakerName, model::removeSpeakerName,
+                SettingsPage.TREATMENT -> TreatmentSection(
+                    ui.local, model.treatmentForm, onPrompt, model::setDefaultAssistant, model::saveAssistantTemplate, model::resetAssistantTemplate,
+                    model::renameSpeakerName, model::removeSpeakerName,
                 )
-                SettingsPage.SYNTHESIS -> SynthesisSection(ui.local.synthesisSettings, model.synthesisForm, onPrompt)
-                SettingsPage.ASSISTANTS -> AssistantsSection(ui.local.assistantTemplates, model::saveAssistantTemplate, model::resetAssistantTemplate)
             }
         }
     }
@@ -131,7 +128,7 @@ fun SettingsScreen(
 internal fun SettingsHomeSections(theme: ThemeChoice, onTheme: (ThemeChoice) -> Unit, onJournal: () -> Unit, onPage: (SettingsPage) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         GroupCard {
-            val pages = listOf(SettingsPage.BOX, SettingsPage.STORAGE, SettingsPage.TRANSCRIPTION, SettingsPage.SYNTHESIS, SettingsPage.ASSISTANTS)
+            val pages = listOf(SettingsPage.BOX, SettingsPage.STORAGE, SettingsPage.TREATMENT)
             pages.forEachIndexed { index, page ->
                 if (index > 0) RowDivider()
                 ListRow(title = page.title, onClick = { onPage(page) }) { Chevron() }
@@ -358,61 +355,53 @@ private fun TextAction(text: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun AutomaticProcessingSetting(enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        GroupCard {
-            ListRow(
-                title = "Créer le VTT et le MD après récupération",
-                modifier = Modifier.toggleable(value = enabled, role = Role.Switch, onValueChange = onEnabledChange),
-                weight = FontWeight.Normal,
-            ) { Toggle(enabled) }
-        }
-        Text("Après chaque récupération, crée les fichiers manquants. L’envoi sur Drive reste manuel.",
-            style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-    }
-}
-
-/** Le formulaire reste dans le modèle pendant la sauvegarde et ne préremplit jamais la clé. */
-@Composable
-internal fun TranscriptionSection(
-    local: LocalState, form: TranscriptionSettingsForm, onAutoProcessChange: (Boolean) -> Unit = {},
-    onRenameSpeaker: (String, String) -> Unit = { _, _ -> }, onRemoveSpeaker: (String) -> Unit = {},
+internal fun TreatmentSection(
+    local: LocalState, form: TreatmentForm, onPrompt: () -> Unit, onDefaultAssistant: (Assistant) -> Unit,
+    onSaveTemplate: (Assistant, MessageKind, String) -> String?, onResetTemplate: (Assistant, MessageKind) -> Unit,
+    onRenameSpeaker: (String, String) -> Unit, onRemoveSpeaker: (String) -> Unit,
 ) {
-    LaunchedEffect(form) { form.initialize(local.transcriptionSettings) }
+    LaunchedEffect(form) { form.initialize(local) }
     val draft by form.state.collectAsState()
-    val settings = local.transcriptionSettings
-    Section("Transcription") {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            AutomaticProcessingSetting(local.autoProcessAfterRecovery, onAutoProcessChange)
-            if (local.transcriptionAddressNeedsReview) {
-                Text("L’ancienne adresse de transcription était invalide. Saisis une adresse de serveur et enregistre les réglages.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+    val enabled = draft.initialized && !draft.saving
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Section("Assistant par défaut") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("« Traiter » ouvre cet assistant dans Chrome. L'autre reste disponible à chaque enregistrement.",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Assistant.entries.forEach { assistant ->
+                        val chosen = assistant == local.defaultAssistant
+                        val modifier = Modifier.weight(1f).testTag("default-assistant-${assistant.name}")
+                        if (chosen) PrimaryButton(assistant.label, modifier = modifier) { onDefaultAssistant(assistant) }
+                        else SecondaryButton(assistant.label, modifier = modifier) { onDefaultAssistant(assistant) }
+                    }
+                }
             }
-            Text("Adresse du serveur (/v1)", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.baseUrl, form::setBaseUrl, enabled = draft.initialized && !draft.saving, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().testTag("transcription-address").semantics { contentDescription = "Adresse du serveur (/v1)" })
-            Text("Clé", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.secret, form::setSecret, enabled = draft.initialized && !draft.saving, placeholder = if (settings.credentialRef != null) "••••••••" else null, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().testTag("transcription-secret").semantics { contentDescription = "Clé" })
-            Text(if (settings.credentialRef == null) "Aucune clé enregistrée" else "Une clé est enregistrée. Saisis une nouvelle clé pour la remplacer.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            Text("Langue", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.language, form::setLanguage, enabled = draft.initialized && !draft.saving, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Langue" })
-            Text("auto : détection automatique (français et anglais).", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            Text("Modèle", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.model, form::setModel, enabled = draft.initialized && !draft.saving, modifier = Modifier.fillMaxWidth().testTag("transcription-model").semantics { contentDescription = "Modèle" })
-            GlossaryEditor(form)
-            SpeakerBook(local.speakerNames, onRenameSpeaker, onRemoveSpeaker)
-            PrimaryButton(if (draft.saving) "Enregistrement…" else "Enregistrer", enabled = draft.initialized && !draft.saving, modifier = Modifier.fillMaxWidth().testTag("transcription-save")) { form.submit() }
-            draft.message?.let { Text(it, style = Dictee.type.bodySm, color = Dictee.colors.text) }
-            transcriptionTaskSettingsMessages(local.transcriptionTasks).forEach { message ->
-                Text(message, style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+        }
+        Section("Synthèse") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les consignes données à l'assistant pour écrire la synthèse.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                GroupCard { ListRow(title = "Prompt de synthèse", subtitle = "Instructions et structure de la synthèse", enabled = enabled, onClick = onPrompt) { Chevron() } }
             }
-            Text("Le test de connexion sera disponible ultérieurement.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+        }
+        Section("Glossaire") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les noms et termes à bien écrire. Ils s'ajoutent au message avec {{glossaire}}.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                GlossaryEditor(form)
+                PrimaryButton(if (draft.saving) "Enregistrement…" else "Enregistrer le glossaire", enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("glossary-save")) { form.submitGlossary() }
+                draft.message?.let { Text(it, style = Dictee.type.bodySm, color = Dictee.colors.text) }
+            }
+        }
+        AssistantsSection(local.assistantTemplates, onSaveTemplate, onResetTemplate)
+        Section("Locuteurs") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les noms retenus pour nommer les voix d'une transcription.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                SpeakerBook(local.speakerNames, onRenameSpeaker, onRemoveSpeaker)
+            }
         }
     }
 }
 
-/**
- * Le carnet des noms de locuteurs, du plus récent au moins récent. « Renommer » ouvre [SpeakerNameDialog] ; « Supprimer » demande
- * confirmation. Retirer un nom du carnet ne change aucun VTT ni MD déjà nommé.
- */
 @Composable
 private fun SpeakerBook(book: List<SpeakerName>, onRename: (String, String) -> Unit, onRemove: (String) -> Unit) {
     var renaming by remember { mutableStateOf<SpeakerName?>(null) }
@@ -445,7 +434,7 @@ private fun SpeakerBook(book: List<SpeakerName>, onRename: (String, String) -> U
             title = "Supprimer « ${speaker.name} » ?", confirm = "Supprimer", destructive = true,
             onConfirm = { removing = null; onRemove(speaker.name) }, onDismiss = { removing = null },
         ) {
-            Text("Le nom disparaît du carnet. Les VTT et MD déjà nommés ne changent pas.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Le nom disparaît du carnet. Les transcriptions déjà nommées ne changent pas.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         }
     }
 }
@@ -467,33 +456,6 @@ private fun SpeakerNameDialog(current: String, onConfirm: (String) -> Unit, onDi
                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Nouveau nom du locuteur" },
             )
             Text("40 caractères au plus, sans « < », « > », « & » ni saut de ligne.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-        }
-    }
-}
-
-@Composable
-internal fun SynthesisSection(settings: SynthesisSettings, form: SynthesisSettingsForm, onPrompt: () -> Unit) {
-    LaunchedEffect(form) { form.initialize(settings) }
-    val draft by form.state.collectAsState()
-    val enabled = draft.initialized && !draft.saving && !draft.testing
-    Section("Synthèse") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Service compatible OpenAI. Le VTT et le prompt sont envoyés au service que tu configures.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            Text("Adresse du serveur (/v1)", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.baseUrl, form::setBaseUrl, enabled = enabled, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().testTag("synthesis-address").semantics { contentDescription = "Adresse du serveur (/v1)" })
-            Text("Clé", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.secret, form::setSecret, enabled = enabled, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), visualTransformation = PasswordVisualTransformation(), placeholder = if (settings.credentialRef != null) "••••••••" else null, modifier = Modifier.fillMaxWidth().testTag("synthesis-secret").semantics { contentDescription = "Clé" })
-            Text(if (settings.credentialRef == null) "Aucune clé enregistrée. La clé est protégée par Android Keystore." else "Une clé est enregistrée. Saisis une nouvelle clé pour la remplacer.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            Text("Modèle", style = Dictee.type.label, color = Dictee.colors.text)
-            DicteeTextField(draft.model, form::setModel, enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("synthesis-model").semantics { contentDescription = "Modèle" })
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton(if (draft.testing) "Test…" else "Tester", enabled = enabled, modifier = Modifier.weight(1f)) { form.test() }
-                PrimaryButton(if (draft.saving) "Enregistrement…" else "Enregistrer", enabled = enabled, modifier = Modifier.weight(1f).testTag("synthesis-save")) { form.submit() }
-            }
-            Text("« Tester » envoie une courte requête au modèle et peut entraîner un coût. Ce test ne vérifie pas qu’un VTT de deux heures tient dans son contexte.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            draft.message?.let { Text(it, style = Dictee.type.bodySm, color = Dictee.colors.text) }
-            GroupCard { ListRow(title = "Prompt et format", subtitle = "Instructions et structure du Markdown", enabled = enabled, onClick = onPrompt) { Chevron() } }
-            Text("En cas d’interruption, la tâche est conservée. Dictée effectue au plus deux relances automatiques, puis attend une relance manuelle. Une tentative interrompue peut être facturée.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         }
     }
 }

@@ -110,7 +110,7 @@ internal fun SpeakersDialog(
                 )
             }
             draft.mergeNotices.forEach { Text(it, style = Dictee.type.caption, color = Dictee.colors.textSecondary) }
-            Text("Le MD sera refait avec ces noms.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Tu pourras ensuite refaire la synthèse avec ces noms.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         }
     }
 }

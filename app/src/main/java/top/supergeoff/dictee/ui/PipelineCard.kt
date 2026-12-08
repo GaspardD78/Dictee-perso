@@ -37,8 +37,8 @@ import top.supergeoff.dictee.PipelineStatus
 
 internal fun PipelineStage.title(): String = when (this) {
     PipelineStage.PHONE -> "Téléphone"
-    PipelineStage.VTT -> "VTT"
-    PipelineStage.MD -> "MD"
+    PipelineStage.VTT -> "Transcription"
+    PipelineStage.MD -> "Synthèse"
     PipelineStage.DRIVE -> "Drive"
 }
 
@@ -114,10 +114,9 @@ internal fun PipelineCard(presentation: PipelinePresentation, onAction: (Pipelin
             else PrimaryButton(action.label, action.enabled, Modifier.fillMaxWidth()) { onAction(action.action) }
         }
         if (presentation.assistantActions.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                presentation.assistantActions.forEach { action ->
-                    SecondaryButton(action.label, action.enabled, Modifier.weight(1f)) { onAction(action.action) }
-                }
+            presentation.assistantActions.forEach { action ->
+                if (action.secondary) SecondaryButton(action.label, action.enabled, Modifier.fillMaxWidth()) { onAction(action.action) }
+                else PrimaryButton(action.label, action.enabled, Modifier.fillMaxWidth()) { onAction(action.action) }
             }
         }
     }

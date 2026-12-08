@@ -12,14 +12,9 @@ class SpeakerRenamePresentationTest {
     private val c = SpeakerLabel("C", "C")
     private val labels = listOf(a, b, c)
 
-    @Test fun `le message annonce le MD refait ou donne la raison du refus`() {
-        assertEquals("VTT mis à jour. Le MD va être refait avec ces noms.", speakerRenameMessage(SpeakerRenameResult.Done))
+    @Test fun `le message confirme la mise à jour ou donne la raison du refus`() {
+        assertEquals("Locuteurs renommés.", speakerRenameMessage(SpeakerRenameResult.Done))
         assertEquals("Aucun nom modifié.", speakerRenameMessage(SpeakerRenameResult.Refused("Aucun nom modifié.")))
-    }
-
-    @Test fun `une tache active rend le nommage indisponible avec sa raison`() {
-        assertNull(speakerRenameUnavailableReason(taskActive = false))
-        assertEquals("Un traitement est en cours sur cet enregistrement.", speakerRenameUnavailableReason(taskActive = true))
     }
 
     @Test fun `un champ vide laisse le locuteur et rien n'est enregistrable`() {

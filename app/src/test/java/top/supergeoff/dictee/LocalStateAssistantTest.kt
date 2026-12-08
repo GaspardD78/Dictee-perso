@@ -32,7 +32,7 @@ class LocalStateAssistantTest {
     @Test fun assistantFieldsRoundTrip() {
         val store = LocalStateStore(file())
         store.save(full)
-        assertEquals(10, JSONObject(file().readText()).getInt("version"))
+        assertEquals(11, JSONObject(file().readText()).getInt("version"))
         assertEquals(full, store.load())
     }
 
@@ -69,7 +69,7 @@ class LocalStateAssistantTest {
         assistantKeys.forEach { json.remove(it) }
         file().writeText(json.toString())
 
-        assertEquals(base, store.load())
+        assertEquals(base.copy(legacyMigration = LegacyMigration(emptyList())), store.load())
     }
 
     @Test fun version9IgnoresAssistantKeysThatMayHaveBeenWrittenByMistake() {
@@ -95,14 +95,14 @@ class LocalStateAssistantTest {
         }
     }
 
-    @Test fun savingAVersion9StateRewritesItInVersionTen() {
+    @Test fun savingAVersion9StateRewritesItInVersionEleven() {
         val store = LocalStateStore(file())
         store.save(LocalState(driveEnabled = true))
         val json = JSONObject(file().readText()).put("version", 9)
         assistantKeys.forEach { json.remove(it) }
         file().writeText(json.toString())
         store.save(store.load())
-        assertEquals(10, JSONObject(file().readText()).getInt("version"))
+        assertEquals(11, JSONObject(file().readText()).getInt("version"))
     }
 
     @Test fun version10RequiresValidAssistantFieldsWithoutChangingTheFile() {

@@ -21,12 +21,10 @@ class ComplementaryGlossaryTest {
         assertNull(ComplementaryGlossary.validationError("😀".repeat(20000)))
         assertNotNull(ComplementaryGlossary.validationError("😀".repeat(20001)))
     }
-    @Test fun warningsDoNotInvalidateOrRewriteEntries() {
+    @Test fun longLinesAreKeptAsTyped() {
         for (text in listOf("Un deux trois quatre cinq six", "Phrase.", "Phrase!", "Phrase?")) {
-            assertTrue(ComplementaryGlossary.hasAdvisory(text))
             assertNull(ComplementaryGlossary.validationError(text))
             assertEquals(text, ComplementaryGlossary.append("", text))
         }
-        assertFalse(ComplementaryGlossary.hasAdvisory("NeMo"))
     }
 }

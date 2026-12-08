@@ -12,7 +12,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
 /** Source d'une ligne du journal. */
-enum class Source { APP, BLE, FS, STT, LLM, DRIVE, ASSISTANT }
+enum class Source { APP, BLE, FS, DRIVE, ASSISTANT }
 
 /** Préfixe des messages d'erreur. */
 private const val ERROR_PREFIX = "erreur : "
@@ -139,15 +139,13 @@ class Journal(private val dir: File, private val clock: () -> LocalDateTime) : L
 
 /** Filtre de l'écran Journal. */
 enum class JournalFilter(val label: String) {
-    ALL("Tout"), ERRORS("Erreurs"), BLE("Bluetooth"), DRIVE("Drive"), STT("Transcription"), LLM("Synthèse"), ASSISTANT("Assistant");
+    ALL("Tout"), ERRORS("Erreurs"), BLE("Bluetooth"), DRIVE("Drive"), ASSISTANT("Assistant");
 
     fun accepts(line: JournalLine): Boolean = when (this) {
         ALL -> true
         ERRORS -> line.isError
         BLE -> line.source == Source.BLE
         DRIVE -> line.source == Source.DRIVE
-        STT -> line.source == Source.STT
-        LLM -> line.source == Source.LLM
         ASSISTANT -> line.source == Source.ASSISTANT
     }
 }

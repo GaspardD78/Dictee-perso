@@ -107,26 +107,26 @@ class AssistantTemplatesTest {
         val s = AssistantTemplates()
         assertEquals(DEFAULT_CLAUDE_TEMPLATE, s.templateFor(Assistant.CLAUDE))
         assertEquals(DEFAULT_GEMINI_TEMPLATE, s.templateFor(Assistant.GEMINI))
-        assertFalse(s.isCustom(Assistant.CLAUDE))
+        assertFalse(s.isCustom(Assistant.CLAUDE, MessageKind.COMPLETE))
     }
 
     @Test fun aCustomTemplateIsStoredAndTheOtherAssistantIsUntouched() {
-        val s = AssistantTemplates().with(Assistant.CLAUDE, "Mon modèle {{nom}}")
+        val s = AssistantTemplates().with(Assistant.CLAUDE, MessageKind.COMPLETE, "Mon modèle {{nom}}")
         assertEquals("Mon modèle {{nom}}", s.templateFor(Assistant.CLAUDE))
-        assertTrue(s.isCustom(Assistant.CLAUDE))
+        assertTrue(s.isCustom(Assistant.CLAUDE, MessageKind.COMPLETE))
         assertEquals(DEFAULT_GEMINI_TEMPLATE, s.templateFor(Assistant.GEMINI))
         assertNotNull(s.claude)
         assertNull(s.gemini)
     }
 
     @Test fun savingTheDefaultTextStoresNullSoItFollowsFutureDefaults() {
-        val s = AssistantTemplates().with(Assistant.GEMINI, DEFAULT_GEMINI_TEMPLATE)
+        val s = AssistantTemplates().with(Assistant.GEMINI, MessageKind.COMPLETE, DEFAULT_GEMINI_TEMPLATE)
         assertNull(s.gemini)
-        assertFalse(s.isCustom(Assistant.GEMINI))
+        assertFalse(s.isCustom(Assistant.GEMINI, MessageKind.COMPLETE))
     }
 
     @Test fun resetRestoresTheDefaultForOneAssistantOnly() {
-        val s = AssistantTemplates("A", "B").reset(Assistant.CLAUDE)
+        val s = AssistantTemplates("A", "B").reset(Assistant.CLAUDE, MessageKind.COMPLETE)
         assertNull(s.claude)
         assertEquals("B", s.gemini)
     }

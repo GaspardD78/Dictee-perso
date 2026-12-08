@@ -1,6 +1,14 @@
 package top.supergeoff.dictee
 
-enum class DriveSendChoice { ALL_FILES, DOCUMENTS_ONLY }
+/**
+ * [ALL_FILES] et [DOCUMENTS_ONLY] sont les choix de la fenêtre d'envoi, gardés dans l'état. [MP3_ONLY] et [VTT_ONLY] sont ceux du parcours
+ * « Traiter avec… » : sans fenêtre, et jamais gardés.
+ */
+enum class DriveSendChoice {
+    ALL_FILES, DOCUMENTS_ONLY, MP3_ONLY, VTT_ONLY;
+
+    val persisted: Boolean get() = this == ALL_FILES || this == DOCUMENTS_ONLY
+}
 
 data class DriveSendRequest(val names: List<String>?, val choice: DriveSendChoice)
 
@@ -81,7 +89,7 @@ object DriveSync {
             }
         }
         if (!documentsComplete) return false
-        if (choice == DriveSendChoice.DOCUMENTS_ONLY) return true
+        if (choice != DriveSendChoice.ALL_FILES) return true
         val mp3Name = RecordName.fileName(recording.type, recording.name, FileKind.MP3)
         return action(mp3Name, FileKind.MP3, null, destination, remote, receipts) == DriveWriteAction.SKIP
     }
@@ -103,6 +111,8 @@ object DriveSync {
     fun requiredKinds(choice: DriveSendChoice): Set<FileKind> = when (choice) {
         DriveSendChoice.ALL_FILES -> FileKind.entries.toSet()
         DriveSendChoice.DOCUMENTS_ONLY -> setOf(FileKind.VTT, FileKind.MD)
+        DriveSendChoice.MP3_ONLY -> setOf(FileKind.MP3)
+        DriveSendChoice.VTT_ONLY -> setOf(FileKind.VTT)
     }
 
     fun action(

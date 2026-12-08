@@ -16,7 +16,7 @@ class RecordingMenuDeletionUiTest {
     @Test fun menuOffersEverywhereAndFreeSpaceInsteadOfOldDeletions() {
         val actions = mutableListOf<String>()
         compose.setContent { DicteeTheme(false) {
-            RecordingMenu(false, {}, false, false, {}, {},
+            RecordingMenu(false, {},
                 onDeleteEverywhere = { actions += "everywhere" }, onFreeSpace = { actions += "free" })
         } }
         compose.onNodeWithContentDescription("Plus d'actions").performClick()

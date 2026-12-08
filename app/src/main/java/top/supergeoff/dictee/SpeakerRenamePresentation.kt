@@ -1,14 +1,10 @@
 package top.supergeoff.dictee
 
-/** Texte du toast après un renommage groupé : le MD va être refait sur le nouveau VTT, ou la raison du refus. */
+/** Texte du toast après un renommage groupé : la confirmation, ou la raison du refus. */
 internal fun speakerRenameMessage(result: SpeakerRenameResult): String = when (result) {
-    SpeakerRenameResult.Done -> "VTT mis à jour. Le MD va être refait avec ces noms."
+    SpeakerRenameResult.Done -> "Locuteurs renommés."
     is SpeakerRenameResult.Refused -> result.reason
 }
-
-/** Raison pour laquelle le nommage est indisponible, ou null s'il est disponible. */
-internal fun speakerRenameUnavailableReason(taskActive: Boolean): String? =
-    if (taskActive) "Un traitement est en cours sur cet enregistrement." else null
 
 /** Étiquette montrée à gauche de la ligne : l'origine du locuteur, ou son nom courant quand l'origine est inconnue. */
 internal val SpeakerLabel.shownOrigin: String get() = original ?: current
