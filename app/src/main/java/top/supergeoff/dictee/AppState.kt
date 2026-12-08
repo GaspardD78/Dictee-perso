@@ -63,6 +63,7 @@ data class UiState(
     val busy: Busy = Busy(),
     val message: String? = null,
     val noticeAction: NoticeAction? = null,
+    val lastGoogleDenial: GoogleDenial? = null,
     val help: HelpSheet? = null,
     /** Vrai quand un parcours demande d'ouvrir les réglages de Drive ; l'écran le consomme avec [AppModel.dismissSettingsRequest]. */
     val settingsRequest: Boolean = false,
@@ -154,6 +155,7 @@ private data class Live(
     val messagePublication: BoxReadingPublication? = null,
     val treating: Map<String, FlowStep> = emptyMap(),
     val noticeAction: NoticeAction? = null,
+    val lastGoogleDenial: GoogleDenial? = null,
     val help: HelpSheet? = null,
     val settingsRequest: Boolean = false,
 )
@@ -308,6 +310,8 @@ class AppModel(
     @Volatile private var afterBluetooth: (() -> Unit)? = null
     @Volatile private var afterPhoneFolder: (() -> Unit)? = null
     @Volatile private var afterGoogle: (() -> Unit)? = null
+    /** Portée de l'écran d'accord en cours, pour lire son résultat. */
+    @Volatile private var pendingScope: String = DriveClient.SCOPE
 
     val requests: SharedFlow<UiRequest> = requestFlow.asSharedFlow()
 
@@ -1116,13 +1120,13 @@ class AppModel(
      */
     private suspend fun authorizeReadonlyOrAsk(resume: () -> Unit): Boolean {
         val state = attempt { auth.authorizeReadonly() }.getOrElse { e ->
-            journal.error(Source.DRIVE, "accord Google (lecture) : ${reasonOf(e)}")
-            say(if (e is TimeoutException) reasonOf(e) else DriveClient.RENEW_MESSAGE)
+            failAuthorization(e, DriveClient.SCOPE_READONLY)
             return false
         }
         return when (state) {
             is AuthState.Granted -> true
             is AuthState.NeedsUser -> {
+                pendingScope = DriveClient.SCOPE_READONLY
                 afterGoogle = resume
                 ask(UiRequest.GoogleConsent(state.intent))
                 false
@@ -1315,13 +1319,31 @@ class AppModel(
         runCatching { app.contentResolver.releasePersistableUriPermission(treeUri.toUri(), flags) }
     }
 
-    fun onGoogleResult(data: Intent?) {
+    fun onGoogleResult(resultCode: Int, data: Intent?) {
         val resume = afterGoogle.also { afterGoogle = null }
-        if (!auth.granted(data)) {
-            say("Autorisation Google non accordée")
-            return
+        val scope = pendingScope
+        when (val result = auth.result(resultCode, data, scope)) {
+            GoogleResult.Granted -> resume?.invoke()
+            is GoogleResult.Refused -> refuse(result.denied, scope)
         }
-        resume?.invoke()
+    }
+
+    /** Refus de l'autorisation : message court à l'écran, détail au journal (message, code, nom du statut, portée), dernier refus gardé pour le diagnostic. */
+    private fun refuse(denied: GoogleDenied, scope: String) {
+        journal.error(Source.DRIVE, GoogleDiagnostic.journalLine(denied, GoogleDiagnostic.scopeLabel(scope)))
+        liveFlow.update { it.copy(lastGoogleDenial = GoogleDenial(denied.message, System.currentTimeMillis())) }
+        say(denied.message)
+    }
+
+    /**
+     * Échec avant l'écran Google : une erreur de Google se détaille comme un refus ; un délai garde son message ; tout autre cas demande
+     * de renouveler l'accès, avec la raison au journal.
+     */
+    private fun failAuthorization(e: Throwable, scope: String) {
+        val denied = auth.describe(e)
+        if (denied != null) return refuse(denied, scope)
+        journal.error(Source.DRIVE, "accord Google (${GoogleDiagnostic.scopeLabel(scope)}) : ${reasonOf(e)}")
+        say(if (e is TimeoutException) reasonOf(e) else DriveClient.RENEW_MESSAGE)
     }
 
     // --- Google Drive
@@ -1630,13 +1652,13 @@ class AppModel(
      */
     private suspend fun authorizeOrAsk(resume: () -> Unit): Boolean {
         val state = attempt { auth.authorize() }.getOrElse { e ->
-            journal.error(Source.DRIVE, "accord Google : ${reasonOf(e)}")
-            say(if (e is TimeoutException) reasonOf(e) else DriveClient.RENEW_MESSAGE)
+            failAuthorization(e, DriveClient.SCOPE)
             return false
         }
         return when (state) {
             is AuthState.Granted -> true
             is AuthState.NeedsUser -> {
+                pendingScope = DriveClient.SCOPE
                 afterGoogle = resume
                 ask(UiRequest.GoogleConsent(state.intent))
                 false
@@ -1734,6 +1756,7 @@ class AppModel(
             busy = busy,
             message = live.message,
             noticeAction = live.noticeAction,
+            lastGoogleDenial = live.lastGoogleDenial,
             help = live.help,
             settingsRequest = live.settingsRequest,
         )

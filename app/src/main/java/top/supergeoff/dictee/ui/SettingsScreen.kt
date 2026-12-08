@@ -56,7 +56,11 @@ import top.supergeoff.dictee.BOX_NOISE_CHOICES
 import top.supergeoff.dictee.BoxSetting
 import top.supergeoff.dictee.BuildConfig
 import top.supergeoff.dictee.DriveClient
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.saveable.rememberSaveable
 import top.supergeoff.dictee.Assistant
+import top.supergeoff.dictee.GoogleDenial
+import top.supergeoff.dictee.GoogleDiagnostic
 import top.supergeoff.dictee.MessageKind
 import top.supergeoff.dictee.LocalState
 import top.supergeoff.dictee.TreatmentForm
@@ -113,7 +117,7 @@ fun SettingsScreen(
                 SettingsPage.BOX -> BoxSection(ui, model, onAssociate = onAssociate)
                 SettingsPage.STORAGE -> {
                     StorageSection(ui.phoneFolder, busy = ui.recovering || ui.sending, onChange = model::choosePhoneFolder)
-                    DriveSection(ui.local, model, onDriveFolders)
+                    DriveSection(ui.local, ui.lastGoogleDenial, model, onDriveFolders)
                 }
                 SettingsPage.TREATMENT -> TreatmentSection(
                     ui.local, model.treatmentForm, onPrompt, model::setDefaultAssistant, model::saveAssistantTemplate, model::resetAssistantTemplate,
@@ -287,7 +291,7 @@ private fun StorageSection(folder: String?, busy: Boolean, onChange: () -> Unit)
  * l'accès accordé : un état repris de la version 0.1.5 peut avoir l'envoi activé sans compte, d'où « Non autorisé » jusqu'à cette lecture.
  */
 @Composable
-private fun DriveSection(local: LocalState, model: AppModel, onFolders: () -> Unit) {
+private fun DriveSection(local: LocalState, denial: GoogleDenial?, model: AppModel, onFolders: () -> Unit) {
     Section("Google Drive") {
         GroupCard {
             ListRow(
@@ -306,8 +310,50 @@ private fun DriveSection(local: LocalState, model: AppModel, onFolders: () -> Un
                 ListRow(title = "Dossier", subtitle = chosenFolderName(local), onClick = onFolders) { Chevron() }
             }
         }
+        GoogleDiagnosticPanel(denial)
     }
 }
+
+/** Ligne repliable « Diagnostic Google » : nom de paquet, empreinte SHA-1 du certificat de l'APK installé et dernier refus. */
+@Composable
+private fun GoogleDiagnosticPanel(denial: GoogleDenial?) {
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf(false) }
+    val packageName = context.packageName
+    val fingerprint = remember { signingFingerprint(context) }
+    GroupCard {
+        ListRow(title = "Diagnostic Google", subtitle = if (open) null else "Nom de paquet et empreinte de l'appli", onClick = { open = !open }) { Chevron() }
+        if (open) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nom de paquet", style = Dictee.type.captionStrong, color = Dictee.colors.text)
+                Text(packageName, style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Text("Empreinte SHA-1 du certificat", style = Dictee.type.captionStrong, color = Dictee.colors.text)
+                Text(fingerprint ?: "Illisible", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Text("Dernier refus", style = Dictee.type.captionStrong, color = Dictee.colors.text)
+                Text(denial?.let { "${formatDenialTime(it.atMillis)} · ${it.message}" } ?: "aucune",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Text("Ces deux valeurs doivent être celles de ton identifiant OAuth Android dans Google Cloud.",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                SecondaryButton("Copier", enabled = fingerprint != null, modifier = Modifier.fillMaxWidth()) {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Diagnostic Google", GoogleDiagnostic.copyText(packageName, fingerprint ?: "")))
+                }
+            }
+        }
+    }
+}
+
+private fun formatDenialTime(millis: Long): String =
+    java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm"))
+
+/** Empreinte SHA-1 du certificat qui signe l'APK installé, ou null si Android ne la donne pas. */
+@Suppress("DEPRECATION") // la variante à drapeaux typés exige l'API 33 ; l'app vise Android 12 (API 31)
+private fun signingFingerprint(context: android.content.Context): String? = runCatching {
+    val info = context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+    val signature = info.signingInfo?.apkContentsSigners?.firstOrNull() ?: return null
+    GoogleDiagnostic.fingerprint(java.security.MessageDigest.getInstance("SHA-1").digest(signature.toByteArray()))
+}.getOrNull()
 
 /** Nom du dossier de dépôt : celui du dossier choisi, « Dictée » tant qu'aucun n'est choisi. */
 private fun chosenFolderName(local: LocalState): String =

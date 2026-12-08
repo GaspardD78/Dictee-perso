@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
         model.onPhoneFolderPicked(uri)
     }
     private val googleConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
-        model.onGoogleResult(result.data.takeIf { result.resultCode == Activity.RESULT_OK })
+        model.onGoogleResult(result.resultCode, result.data)
     }
     private val googlePicker = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         model.onPickerResult(result.data.takeIf { result.resultCode == Activity.RESULT_OK })
