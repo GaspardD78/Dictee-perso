@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -23,33 +24,35 @@ import top.supergeoff.dictee.AssistantMessage
 import top.supergeoff.dictee.AssistantTemplates
 import top.supergeoff.dictee.MessageKind
 
-/** Réglages > Assistants : un modèle de message par assistant, modifiable, avec retour au modèle par défaut. */
+/** Réglages > Traitement > Avancé : les six messages (complet, synthèse seule, plusieurs fichiers, pour chaque assistant), repliés par défaut. */
 @Composable
 internal fun AssistantsSection(
     templates: AssistantTemplates,
     onSave: (Assistant, MessageKind, String) -> String?,
     onReset: (Assistant, MessageKind) -> Unit,
 ) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Section("Assistants") {
+        Section("Avancé") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "« Traiter avec Claude » et « Traiter avec Gemini » copient un message, puis ouvrent Chrome. Tu lances le traitement toi-même ; " +
-                        "l'assistant lit le MP3 sur Drive et dépose le VTT et le MD dans le même dossier.",
-                    style = Dictee.type.caption, color = Dictee.colors.textSecondary,
-                )
-                Notice(
-                    "Le message contient le nom du fichier, le nom du dossier Drive et le lien du MP3. " +
-                        "L'audio est traité par Anthropic (Claude) ou par Google (Gemini) selon le bouton.",
-                )
-                Text(
-                    "Variables : ${AssistantMessage.VARIABLES.joinToString(", ") { "{{$it}}" }}. {{synthese}} est le prompt de synthèse des réglages, " +
-                        "ses propres variables comprises.",
-                    style = Dictee.type.caption, color = Dictee.colors.textSecondary,
-                )
+                Text("Les messages envoyés à Claude et à Gemini. Les réglages d'avant suffisent le plus souvent.",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                SecondaryButton(if (expanded) "Masquer les messages" else "Modifier les messages", modifier = Modifier.fillMaxWidth().testTag("advanced-toggle")) {
+                    expanded = !expanded
+                }
             }
         }
-        Assistant.entries.forEach { assistant -> MessageKind.entries.forEach { kind -> AssistantTemplateEditor(assistant, kind, templates, onSave, onReset) } }
+        if (expanded) {
+            Notice(
+                "Chaque message contient le nom du fichier, le nom du dossier Drive et le lien du MP3. " +
+                    "L'audio est traité par Anthropic (Claude) ou par Google (Gemini) selon l'assistant choisi.",
+            )
+            Text(
+                "Touche une variable pour l'insérer. {{synthese}} est le prompt de synthèse, avec ses propres variables.",
+                style = Dictee.type.caption, color = Dictee.colors.textSecondary,
+            )
+            Assistant.entries.forEach { assistant -> MessageKind.entries.forEach { kind -> AssistantTemplateEditor(assistant, kind, templates, onSave, onReset) } }
+        }
     }
 }
 

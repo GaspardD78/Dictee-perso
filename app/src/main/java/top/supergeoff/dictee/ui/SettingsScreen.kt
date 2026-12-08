@@ -116,7 +116,7 @@ fun SettingsScreen(
                     DriveSection(ui.local, model, onDriveFolders)
                 }
                 SettingsPage.TREATMENT -> TreatmentSection(
-                    ui.local, model.treatmentForm, onPrompt, model::saveAssistantTemplate, model::resetAssistantTemplate,
+                    ui.local, model.treatmentForm, onPrompt, model::setDefaultAssistant, model::saveAssistantTemplate, model::resetAssistantTemplate,
                     model::renameSpeakerName, model::removeSpeakerName,
                 )
             }
@@ -356,7 +356,7 @@ private fun TextAction(text: String, onClick: () -> Unit) {
 
 @Composable
 internal fun TreatmentSection(
-    local: LocalState, form: TreatmentForm, onPrompt: () -> Unit,
+    local: LocalState, form: TreatmentForm, onPrompt: () -> Unit, onDefaultAssistant: (Assistant) -> Unit,
     onSaveTemplate: (Assistant, MessageKind, String) -> String?, onResetTemplate: (Assistant, MessageKind) -> Unit,
     onRenameSpeaker: (String, String) -> Unit, onRemoveSpeaker: (String) -> Unit,
 ) {
@@ -364,20 +364,41 @@ internal fun TreatmentSection(
     val draft by form.state.collectAsState()
     val enabled = draft.initialized && !draft.saving
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Section("Assistant par défaut") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("« Traiter » ouvre cet assistant dans Chrome. L'autre reste disponible à chaque enregistrement.",
+                    style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Assistant.entries.forEach { assistant ->
+                        val chosen = assistant == local.defaultAssistant
+                        val modifier = Modifier.weight(1f).testTag("default-assistant-${assistant.name}")
+                        if (chosen) PrimaryButton(assistant.label, modifier = modifier) { onDefaultAssistant(assistant) }
+                        else SecondaryButton(assistant.label, modifier = modifier) { onDefaultAssistant(assistant) }
+                    }
+                }
+            }
+        }
         Section("Synthèse") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les consignes données à l'assistant pour écrire la synthèse.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
                 GroupCard { ListRow(title = "Prompt de synthèse", subtitle = "Instructions et structure de la synthèse", enabled = enabled, onClick = onPrompt) { Chevron() } }
             }
         }
         Section("Glossaire") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les noms et termes à bien écrire. Ils s'ajoutent au message avec {{glossaire}}.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
                 GlossaryEditor(form)
                 PrimaryButton(if (draft.saving) "Enregistrement…" else "Enregistrer le glossaire", enabled = enabled, modifier = Modifier.fillMaxWidth().testTag("glossary-save")) { form.submitGlossary() }
                 draft.message?.let { Text(it, style = Dictee.type.bodySm, color = Dictee.colors.text) }
             }
         }
         AssistantsSection(local.assistantTemplates, onSaveTemplate, onResetTemplate)
-        Section("Locuteurs") { SpeakerBook(local.speakerNames, onRenameSpeaker, onRemoveSpeaker) }
+        Section("Locuteurs") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Les noms retenus pour nommer les voix d'une transcription.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                SpeakerBook(local.speakerNames, onRenameSpeaker, onRemoveSpeaker)
+            }
+        }
     }
 }
 
