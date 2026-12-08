@@ -63,10 +63,6 @@ sealed class AssistantStart {
          */
         fun check(recording: Recording, local: LocalState, drive: DriveListing?): AssistantStart {
             if (!local.driveEnabled) return Refused("Active l'envoi vers Drive dans les réglages.")
-            val busy = local.transcriptionTasks.any {
-                it.recordingName == recording.name && !it.phase.isTerminal() && !it.suspended
-            }
-            if (busy) return Refused("Un traitement est déjà en cours sur cet enregistrement.")
             if (local.assistantRequests.any { it.recordingName == recording.name }) {
                 return Refused("Une attente est déjà ouverte. Annule-la d'abord.")
             }

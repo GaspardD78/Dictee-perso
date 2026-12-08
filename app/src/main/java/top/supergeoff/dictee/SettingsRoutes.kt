@@ -8,24 +8,14 @@ internal object SettingsRoutes {
         SettingsPage.HOME -> Screen.Settings
         SettingsPage.BOX -> Screen.BoxSettings
         SettingsPage.STORAGE -> Screen.StorageSettings
-        SettingsPage.TRANSCRIPTION -> Screen.TranscriptionSettings
-        SettingsPage.SYNTHESIS -> Screen.SynthesisSettings
-        SettingsPage.ASSISTANTS -> Screen.AssistantsSettings
-    }
-
-    fun screen(destination: SettingsDestination): Screen = when (destination) {
-        SettingsDestination.STORAGE -> Screen.StorageSettings
-        SettingsDestination.TRANSCRIPTION -> Screen.TranscriptionSettings
-        SettingsDestination.SYNTHESIS -> Screen.SynthesisSettings
+        SettingsPage.TREATMENT -> Screen.TreatmentSettings
     }
 
     fun page(screen: Screen): SettingsPage? = when (screen) {
         Screen.Settings -> SettingsPage.HOME
         Screen.BoxSettings -> SettingsPage.BOX
         Screen.StorageSettings -> SettingsPage.STORAGE
-        Screen.TranscriptionSettings -> SettingsPage.TRANSCRIPTION
-        Screen.SynthesisSettings -> SettingsPage.SYNTHESIS
-        Screen.AssistantsSettings -> SettingsPage.ASSISTANTS
+        Screen.TreatmentSettings -> SettingsPage.TREATMENT
         else -> null
     }
 }

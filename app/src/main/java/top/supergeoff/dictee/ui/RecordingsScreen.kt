@@ -62,15 +62,12 @@ import top.supergeoff.dictee.UnifiedDeletion
 import top.supergeoff.dictee.cloudSendCount
 import top.supergeoff.dictee.LinkStatus
 import top.supergeoff.dictee.FileKind
-import top.supergeoff.dictee.ProvenanceStatus
 import top.supergeoff.dictee.R
 import top.supergeoff.dictee.RecordName
 import top.supergeoff.dictee.RecordType
 import top.supergeoff.dictee.Recording
 import top.supergeoff.dictee.Recordings
 import top.supergeoff.dictee.UiState
-import top.supergeoff.dictee.isTerminal
-import top.supergeoff.dictee.transcriptionNotificationLabel
 import top.supergeoff.dictee.recordingListPresentation
 import top.supergeoff.dictee.PipelinePresentation
 import top.supergeoff.dictee.PipelineStatus
@@ -143,8 +140,7 @@ fun RecordingsScreen(ui: UiState, model: AppModel, onOpen: (name: String) -> Uni
         } else {
             SelectionBar(checked.size, onClose = selection::clear, onAll = { selection.addAll(shown.map { it.name }) })
         }
-        ProgressBars(ui.recovery, ui.send, ui.transcription,
-            ui.transcription?.let { transcriptionNotificationLabel(it, ui.local.transcriptionTasks) })
+        ProgressBars(ui.recovery, ui.send)
         Filters(ui.recordings, ui.drive, filter) { filter = it }
         PullToRefreshBox(isRefreshing = ui.refreshing, onRefresh = model::refresh, modifier = Modifier.weight(1f)) {
             when {
@@ -263,12 +259,6 @@ private fun DayGroup(
             recordings.forEachIndexed { index, recording ->
                 if (index > 0) HorizontalDivider(color = colors.border)
                 key(recording.name) {
-                    val md = recording.phoneFiles[FileKind.MD]
-                    val vtt = recording.phoneFiles[FileKind.VTT]
-                    val provenance by produceState(ProvenanceStatus.UNKNOWN, md, vtt, ui.local.synthesisProvenance, ui.local.transcriptionTasks, ui.refreshing, ui.phoneRevision) {
-                        value = ProvenanceStatus.UNKNOWN
-                        if (md != null) value = withContext(Dispatchers.IO) { model.readSynthesis(md.fileName, vtt?.fileName).getOrNull()?.status } ?: ProvenanceStatus.UNKNOWN
-                    }
                     SwipeableRecording(
                         enabled = checked == null,
                         onDelete = { model.requestDeletion(DeletionMode.EVERYWHERE, setOf(recording.name)) },
@@ -276,7 +266,7 @@ private fun DayGroup(
                     ) {
                         RecordingRow(
                             recording = recording,
-                            presentation = recordingListPresentation(recording, ui, provenance),
+                            presentation = recordingListPresentation(recording, ui),
                             subject = ui.local.recordingSubjects[recording.name],
                             checked = checked?.let { recording.name in it },
                             onClick = { onClick(recording.name) },
@@ -354,9 +344,8 @@ private fun RecordingRow(recording: Recording, presentation: PipelinePresentatio
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val rank = presentation.queueRank?.takeIf { presentation.badge == "En attente" }
             val date = if (subject == null) "" else "${RecordName.detailTitle(recording.type, recording.name)} · "
-            Text(text = date + details(recording) + (rank?.let { " · ${it}e dans la file" } ?: ""), style = Dictee.type.caption, color = colors.textSecondary, maxLines = 1)
+            Text(text = date + details(recording), style = Dictee.type.caption, color = colors.textSecondary, maxLines = 1)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(presentation.badge, style = Dictee.type.captionStrong,
                     color = when (presentation.badge) { "Erreur" -> colors.destructive; "Sur Drive" -> colors.success; else -> colors.textSecondary })
@@ -405,7 +394,7 @@ private fun SelectionMark(checked: Boolean) {
 
 /**
  * Boutons du bas. Hors sélection (`checked` nul), la barre n'existe que s'il reste des enregistrements à envoyer dans le cloud :
- * elle porte alors le seul bouton « Envoyer dans le cloud (n) ». En sélection, « Récupérer », « VTT + MD » et « Envoyer » portent
+ * elle porte alors le seul bouton « Envoyer dans le cloud (n) ». En sélection, « Récupérer » et « Envoyer » portent
  * sur les lignes cochées : celles du boîtier pour récupérer, celles à envoyer pour envoyer. Une action quitte ensuite la sélection.
  * Le bouton « Envoyer » n'existe que si Drive est activé.
  */
@@ -423,19 +412,15 @@ private fun ActionBar(ui: UiState, model: AppModel, checked: Set<String>?, onDon
     }
     val recoverNames = ui.local.boxList.map { it.name }.filter { it in checked }
     val sendNames = Recordings.sendable(ui.recordings, ui.local.errors).map { it.name }.filter { it in checked }
-    val active = ui.local.transcriptionTasks.filter { !it.phase.isTerminal() }.mapTo(mutableSetOf()) { it.recordingName }
-    val transcribe = Recordings.toTranscribe(ui.recordings, checked, ui.local.errors, active).candidates.map { it.name }
     val recoverCount = recoverNames.size
     val sendCount = ui.toSend.count { it.name in checked }
     ActionBarButtons(
         recoverText = if (ui.recovering) "Récupération…" else "Récupérer ($recoverCount)",
         recoverEnabled = ui.link == LinkStatus.CONNECTED && !ui.recovering && recoverCount > 0,
-        transcribeCount = transcribe.size,
         sendText = if (ui.sending) "Envoi…" else "Envoyer ($sendCount)",
         sendEnabled = !ui.sending && sendNames.isNotEmpty(),
         driveEnabled = ui.local.driveEnabled,
         onRecover = { model.recover(recoverNames); onDone() },
-        onTranscribe = { model.transcribe(checked); onDone() },
         onSend = { model.send(sendNames, onDone) },
         deletion = { SelectionDeletionButtons(ui, checked, model) },
     )
@@ -479,14 +464,13 @@ private fun RowScope.SelectionDeletionButtons(ui: UiState, checked: Set<String>,
 
 @Composable
 internal fun ActionBarButtons(
-    recoverText: String, recoverEnabled: Boolean, transcribeCount: Int,
+    recoverText: String, recoverEnabled: Boolean,
     sendText: String, sendEnabled: Boolean, driveEnabled: Boolean,
-    onRecover: () -> Unit, onTranscribe: () -> Unit, onSend: () -> Unit,
+    onRecover: () -> Unit, onSend: () -> Unit,
     deletion: (@Composable RowScope.() -> Unit)? = null,
 ) {
     BottomBar(deletion) {
         ActionBarButton(recoverText, primary = true, enabled = recoverEnabled, modifier = Modifier.weight(1f), onClick = onRecover)
-        ActionBarButton("VTT + MD ($transcribeCount)", primary = false, enabled = transcribeCount > 0, modifier = Modifier.weight(1f), onClick = onTranscribe)
         if (driveEnabled) {
             ActionBarButton(sendText, primary = false, enabled = sendEnabled, modifier = Modifier.weight(1f), onClick = onSend)
         }

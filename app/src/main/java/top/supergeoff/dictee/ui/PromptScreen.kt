@@ -29,13 +29,13 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import top.supergeoff.dictee.SynthesisPrompt
-import top.supergeoff.dictee.SynthesisSettingsForm
+import top.supergeoff.dictee.TreatmentForm
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PromptScreen(form: SynthesisSettingsForm, onBack: () -> Unit) {
+fun PromptScreen(form: TreatmentForm, onBack: () -> Unit) {
     val draft by form.state.collectAsState()
-    val enabled = draft.initialized && !draft.saving && !draft.testing
+    val enabled = draft.initialized && !draft.saving
     var editor by remember(form) { mutableStateOf(TextFieldValue(draft.prompt)) }
     LaunchedEffect(draft.prompt) {
         if (editor.text != draft.prompt) editor = TextFieldValue(draft.prompt, TextRange(draft.prompt.length))
@@ -46,7 +46,7 @@ fun PromptScreen(form: SynthesisSettingsForm, onBack: () -> Unit) {
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Ces instructions et le format attendu sont envoyés dans le message system. Le VTT complet est envoyé séparément dans le message user.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Ces instructions sont insérées dans le message envoyé à l'assistant, à la place de {{synthese}}. Elles décrivent comment écrire la synthèse.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("{{type}}", "{{date}}", "{{duree}}", "{{intervenants}}").forEach { variable ->
                     SecondaryButton(variable, enabled = enabled, mono = true) {
@@ -58,7 +58,7 @@ fun PromptScreen(form: SynthesisSettingsForm, onBack: () -> Unit) {
                     }
                 }
             }
-            Text("Les valeurs sont tirées de l’enregistrement et du VTT. Les intervenants sont les étiquettes du VTT, pas des identités déduites.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Les valeurs viennent de l’enregistrement. Tant que la transcription n'existe pas, les intervenants valent « Non disponible ».", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             Text("Instructions et format Markdown", style = Dictee.type.label, color = Dictee.colors.text)
             DicteeTextField(
                 value = editor,
@@ -71,7 +71,7 @@ fun PromptScreen(form: SynthesisSettingsForm, onBack: () -> Unit) {
                 editor = TextFieldValue(SynthesisPrompt.DEFAULT, TextRange(SynthesisPrompt.DEFAULT.length))
                 form.setPrompt(SynthesisPrompt.DEFAULT)
             }
-            Text("Le nouveau prompt sera utilisé pour les prochaines synthèses. Les tâches déjà lancées gardent leurs instructions.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            Text("Le nouveau prompt sera utilisé pour les prochains traitements.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         }
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),

@@ -1,6 +1,6 @@
 package top.supergeoff.dictee
 
-/** Texte local transmis comme indice de vocabulaire standard, sans interprétation serveur. */
+/** Glossaire local : une entrée par ligne, inséré dans le message envoyé à l'assistant. */
 object ComplementaryGlossary {
     fun entries(text: String): List<String> = text.lineSequence().filter { it.isNotBlank() }.toList()
 
@@ -15,10 +15,5 @@ object ComplementaryGlossary {
         entries(text).size > 500 -> "Le glossaire ne peut pas dépasser 500 lignes."
         text.codePointCount(0, text.length) > 20_000 -> "Le glossaire ne peut pas dépasser 20 000 caractères."
         else -> null
-    }
-
-    fun hasAdvisory(text: String): Boolean = entries(text).any { line ->
-        val value = line.trim()
-        value.split(Regex("\\s+")).size > 5 || value.lastOrNull() in listOf('.', '!', '?')
     }
 }

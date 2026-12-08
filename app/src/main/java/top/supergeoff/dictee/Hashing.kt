@@ -2,8 +2,9 @@ package top.supergeoff.dictee
 
 import java.security.MessageDigest
 
-/** Empreinte du MP3, calculée en flux pour ne pas charger un long enregistrement en mémoire. */
-object TranscriptionAudio {
+/** Empreintes SHA-256 des fichiers du téléphone. */
+object Hashing {
+    /** Calculée en flux pour ne pas charger un long enregistrement en mémoire. */
     fun sha256(store: PhoneStore, fileName: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         store.open(fileName).use { input ->
@@ -19,8 +20,4 @@ object TranscriptionAudio {
 
     fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-
-    /** Un MP3 absent ou illisible ne doit pas être envoyé. */
-    fun matches(store: PhoneStore, task: TranscriptionTask): Boolean =
-        try { sha256(store, task.mp3Name) == task.mp3Sha256 } catch (_: Exception) { false }
 }

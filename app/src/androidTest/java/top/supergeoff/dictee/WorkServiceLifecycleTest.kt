@@ -9,10 +9,6 @@ import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.work.Configuration
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
-import androidx.work.testing.WorkManagerTestInitHelper
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -26,12 +22,8 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class WorkServiceLifecycleTest {
     @Suppress("DEPRECATION")
-    @Test fun timeoutStopsServiceAndNotificationWithoutCancellingScheduledWork() = runBlocking {
+    @Test fun timeoutStopsServiceAndNotification() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<DicteeApp>()
-        WorkManagerTestInitHelper.initializeTestWorkManager(app, Configuration.Builder().build())
-        val manager = WorkManager.getInstance(app)
-        val schedule = TranscriptionSchedule(manager)
-        val id = "service-lifecycle-test"
         val activityManager = app.getSystemService(ActivityManager::class.java)
         val notifications = app.getSystemService(NotificationManager::class.java)
         fun running() = activityManager.getRunningServices(Int.MAX_VALUE).any { it.service.className == WorkService::class.java.name }
@@ -41,7 +33,6 @@ class WorkServiceLifecycleTest {
         if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         }
-        schedule.enqueue(id)
         val entered = CompletableDeferred<Unit>()
         val allowTimeout = CompletableDeferred<Unit>()
         val work = async {
@@ -62,11 +53,9 @@ class WorkServiceLifecycleTest {
             withTimeout(5_000) {
                 while (running() || notifications.activeNotifications.any { it.id == 1 }) delay(10)
             }
-            assertEquals(WorkInfo.State.ENQUEUED, manager.getWorkInfosForUniqueWork(TranscriptionSchedule.name(id)).get().single().state)
         } finally {
             work.cancel()
             app.stopService(Intent(app, WorkService::class.java))
-            schedule.cancel(id)
         }
     }
 }

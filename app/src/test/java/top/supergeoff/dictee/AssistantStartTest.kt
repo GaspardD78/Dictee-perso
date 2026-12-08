@@ -53,18 +53,7 @@ class AssistantStartTest {
         assertEquals(AssistantStart.Refused("Active l'envoi vers Drive dans les réglages."), check(local = LocalState(driveEnabled = false)))
     }
 
-    @Test fun anActiveServerTaskIsRefused() {
-        val task = TranscriptionTask("local", name, "a.mp3", "a.vtt", "folder", "hash", "https://example.invalid/v1", "ref", "fr", "model",
-            TranscriptionPhase.PENDING)
-        assertEquals(AssistantStart.Refused("Un traitement est déjà en cours sur cet enregistrement."),
-            check(local = enabled.copy(transcriptionTasks = listOf(task))))
-    }
 
-    @Test fun aFinishedServerTaskDoesNotBlock() {
-        val task = TranscriptionTask("local", name, "a.mp3", "a.vtt", "folder", "hash", "https://example.invalid/v1", "ref", "fr", "model",
-            TranscriptionPhase.CANCELLED)
-        assertTrue(check(local = enabled.copy(transcriptionTasks = listOf(task))) is AssistantStart.Ready)
-    }
 
     @Test fun anOpenWaitIsRefusedUntilItIsCancelled() {
         val local = enabled.withAssistantRequest(AssistantRequest(name, Assistant.CLAUDE, 1L))

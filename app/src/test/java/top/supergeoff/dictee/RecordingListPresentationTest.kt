@@ -24,12 +24,6 @@ class RecordingListPresentationTest {
         assertEquals("MD", recordingListPresentation(all, ui.copy(documentHashes = changed)).badge)
     }
 
-    @Test fun staleProvenanceMatchesDetailPipeline() {
-        val all = recording(FileKind.MP3, FileKind.VTT, FileKind.MD)
-        val ui = UiState()
-        val detail = RecordingPipeline.calculate(PipelineInput(all, ui.local, ui.busy, ui.drive, false, false, ProvenanceStatus.STALE))
-        assertEquals(detail.badge, recordingListPresentation(all, ui, ProvenanceStatus.STALE).badge)
-    }
 
     @Test fun listBadgeUsesPipeline() {
         val cases = listOf(

@@ -6,7 +6,7 @@ enum class Assistant(val label: String) { CLAUDE("Claude"), GEMINI("Gemini") }
 /** Qui a produit un VTT ou un MD récupéré sur Drive : un assistant que l'appli a lancé, ou un outil inconnu. */
 enum class DocumentOrigin { CLAUDE, GEMINI, EXTERNAL }
 
-/** Traitement lancé dans Chrome, en attente de ses fichiers. Une attente n'est pas une tâche de la file serveur. */
+/** Traitement lancé dans Chrome, en attente de ses fichiers. */
 data class AssistantRequest(val recordingName: String, val assistant: Assistant, val requestedAtMillis: Long)
 
 /** Fichier copié depuis Drive : sa provenance reste valable tant que le fichier local garde cette empreinte. */

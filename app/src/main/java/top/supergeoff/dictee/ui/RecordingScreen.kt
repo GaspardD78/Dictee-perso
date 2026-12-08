@@ -73,25 +73,14 @@ import top.supergeoff.dictee.PhoneFile
 import top.supergeoff.dictee.R
 import top.supergeoff.dictee.RecordName
 import top.supergeoff.dictee.Recording
-import top.supergeoff.dictee.RequestedWork
 import top.supergeoff.dictee.SpeakerName
 import top.supergeoff.dictee.TranscriptFile
-import top.supergeoff.dictee.SynthesisSelection
-import top.supergeoff.dictee.speakerRenameUnavailableReason
-import top.supergeoff.dictee.ProvenanceStatus
-import top.supergeoff.dictee.SynthesisDocument
-import top.supergeoff.dictee.TranscriptionPhase
 import top.supergeoff.dictee.UiState
-import top.supergeoff.dictee.isTerminal
-import top.supergeoff.dictee.transcriptionCancellationMessage
 import top.supergeoff.dictee.PipelineStage
 import top.supergeoff.dictee.PipelineStatus
 import top.supergeoff.dictee.PipelineAction
 import top.supergeoff.dictee.PipelineInput
 import top.supergeoff.dictee.RecordingPipeline
-import top.supergeoff.dictee.isValidSynthesisBaseUrl
-import top.supergeoff.dictee.SettingsDestination
-import top.supergeoff.dictee.settingsDestination
 import top.supergeoff.dictee.recordingForDetail
 
 /**
@@ -100,7 +89,7 @@ import top.supergeoff.dictee.recordingForDetail
  * Si l'enregistrement quitte la liste (fichier retiré du dossier), la fiche se ferme : elle n'aurait plus rien à montrer.
  */
 @Composable
-fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Unit, onSettings: (SettingsDestination) -> Unit) {
+fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Unit) {
     val recording = recordingForDetail(ui.recordings, name)
     if (recording == null) {
         LaunchedEffect(Unit) { onBack() }
@@ -125,46 +114,17 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
     }
     val canRecover = ui.local.boxList.any { it.name == name } && ui.link == LinkStatus.CONNECTED && !ui.recovering
     Column(modifier = Modifier.fillMaxSize().background(Dictee.colors.background)) {
-        val task = ui.local.transcriptionTasks.lastOrNull { it.recordingName == name && it.synthesis != null }
-        val activeTask = ui.local.transcriptionTasks.firstOrNull { it.recordingName == name && !it.phase.isTerminal() }
-        val activeNames = ui.local.transcriptionTasks.filter { !it.phase.isTerminal() }.mapTo(mutableSetOf()) { it.recordingName }
-        fun canRequest(request: RequestedWork) = SynthesisSelection.plan(listOf(recording), setOf(name), ui.local.errors, activeNames, request).first.isNotEmpty()
-        val canRedoVtt = canRequest(RequestedWork.REDO_VTT_AND_MD)
-        val canRedoMd = canRequest(RequestedWork.REDO_MD)
-        var confirmCancel by remember { mutableStateOf(false) }
-        if (confirmCancel) {
-            DicteeDialog(
-                title = if (activeTask?.phase == TranscriptionPhase.SYNTHESIZING) "Annuler la synthèse ?" else "Annuler la transcription ?",
-                confirm = if (activeTask?.phase == TranscriptionPhase.SYNTHESIZING) "Annuler la synthèse" else "Annuler la transcription",
-                destructive = true,
-                onConfirm = { confirmCancel = false; model.cancelTranscription(name) },
-                onDismiss = { confirmCancel = false },
-            ) {
-                Text(
-                    text = transcriptionCancellationMessage(activeTask),
-                    style = Dictee.type.caption, color = Dictee.colors.textSecondary,
-                )
-            }
-        }
         val md = recording.phoneFiles[FileKind.MD]
         val vtt = recording.phoneFiles[FileKind.VTT]
-        val document by produceState<Result<SynthesisDocument>?>(null, md, vtt, ui.local.synthesisProvenance, ui.local.transcriptionTasks, ui.refreshing, ui.phoneRevision) {
+        val document by produceState<Result<String>?>(null, md, ui.local.assistantRequests, ui.refreshing, ui.phoneRevision) {
             value = null
-            value = if (md == null) null else withContext(Dispatchers.IO) { model.readSynthesis(md.fileName, vtt?.fileName) }
+            value = if (md == null) null else withContext(Dispatchers.IO) { model.readSynthesis(md.fileName) }
         }
-        val current = document?.getOrNull()
-        val settings = ui.local.synthesisSettings
-        val configured = settings.baseUrl != "/v1" && isValidSynthesisBaseUrl(settings.baseUrl) &&
-            settings.model.isNotBlank() && settings.prompt.isNotBlank() && !settings.credentialRef.isNullOrBlank()
-        val input = PipelineInput(recording, ui.local, ui.busy, ui.drive,
-            ui.link == LinkStatus.CONNECTED && !ui.recovering, configured, current?.status ?: ProvenanceStatus.UNKNOWN, ui.documentHashes)
+        val input = PipelineInput(recording, ui.local, ui.busy, ui.drive, ui.link == LinkStatus.CONNECTED && !ui.recovering, ui.documentHashes)
         val presentation = RecordingPipeline.calculate(input)
         val assistantStart = AssistantStart.check(recording, ui.local, ui.drive)
         val assistantWait = ui.local.assistantRequests.firstOrNull { it.recordingName == name }
         RecordingBar(recording, presentation.badge, ui.local.recordingSubjects[name], canRecover, onBack, onRecover = { model.recover(listOf(name)) },
-            canRedoVtt = canRedoVtt, canRedoMd = canRedoMd,
-            onRedoVtt = { model.transcribe(setOf(name), RequestedWork.REDO_VTT_AND_MD) },
-            onRedoMd = { model.transcribe(setOf(name), RequestedWork.REDO_MD) },
             onDeleteEverywhere = { model.requestDeletion(DeletionMode.EVERYWHERE, setOf(name)) },
             onFreeSpace = { model.requestDeletion(DeletionMode.FREE_SPACE, setOf(name)) },
             driveEnabled = ui.local.driveEnabled,
@@ -181,16 +141,8 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
         ) {
             PipelineCard(presentation) { action ->
                 when (action) {
-                    PipelineAction.CANCEL_VTT, PipelineAction.CANCEL_MD -> confirmCancel = true
-                    PipelineAction.REMOVE_FROM_QUEUE -> model.cancelTranscription(name)
                     PipelineAction.RECOVER, PipelineAction.RETRY_RECOVERY -> model.recover(listOf(name))
                     PipelineAction.SEND, PipelineAction.RETRY_SEND -> model.send(listOf(name))
-                    PipelineAction.CREATE_VTT, PipelineAction.CREATE_VTT_AND_MD, PipelineAction.CREATE_MD ->
-                        model.transcribe(setOf(name), RequestedWork.MISSING)
-                    PipelineAction.RETRY_VTT -> model.transcribe(setOf(name), RequestedWork.MISSING, resumeRecording = true)
-                    PipelineAction.RETRY_MD -> task?.let { model.retrySynthesis(it.localId) }
-                    PipelineAction.REDO_MD -> model.transcribe(setOf(name), RequestedWork.REDO_MD)
-                    PipelineAction.OPEN_SETTINGS -> onSettings(presentation.settingsDestination(input))
                     PipelineAction.LAUNCH_CLAUDE -> model.launchAssistant(name, Assistant.CLAUDE)
                     PipelineAction.LAUNCH_GEMINI -> model.launchAssistant(name, Assistant.GEMINI)
                     PipelineAction.CHECK_DRIVE -> model.checkAssistantFiles(name)
@@ -209,23 +161,13 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
                 Player(playback)
                 FileLine(mp3.fileName, ui.phoneFolder)
             }
-            val assistantMdLabel = md?.let { AssistantFetch.provenanceLabel(it.fileName, ui.documentHashes[it.fileName], ui.local) }
+            val label = md?.let { AssistantFetch.provenanceLabel(it.fileName, ui.documentHashes[it.fileName], ui.local) }
             val assistantVttLabel = vtt?.let { AssistantFetch.provenanceLabel(it.fileName, ui.documentHashes[it.fileName], ui.local) }
-            val label = current?.let {
-                when (it.status) {
-                    ProvenanceStatus.UNKNOWN -> assistantMdLabel ?: "Modèle et provenance inconnus."
-                    ProvenanceStatus.STALE -> "Cette synthèse utilise l'ancien VTT. Modèle utilisé : ${it.model}"
-                    ProvenanceStatus.CURRENT -> "Modèle utilisé : ${it.model}"
-                }
-            }
-            if (current?.status == ProvenanceStatus.STALE) {
-                Notice("Cette synthèse utilise l'ancien VTT. Le MD précédent reste lisible jusqu'à son remplacement.")
-            }
-            RecordingDocuments(markdown = current?.markdown, provenanceLabel = label, mdPresent = md != null,
+            RecordingDocuments(markdown = document?.getOrNull(), provenanceLabel = label, mdPresent = md != null,
                 mdError = document?.isFailure == true, hasVtt = vtt != null) {
                 if (vtt == null) Notice("La transcription n'est pas encore disponible.") else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     assistantVttLabel?.let { Text("Transcription : $it", style = Dictee.type.caption, color = Dictee.colors.textSecondary) }
-                    Transcript(model, name, vtt, playback, ui.phoneRevision, ui.local.speakerNames, speakerRenameUnavailableReason(activeTask != null))
+                    Transcript(model, name, vtt, playback, ui.phoneRevision, ui.local.speakerNames, null)
                 }
             }
         }
@@ -253,8 +195,8 @@ internal fun RecordingDocuments(
             mdError -> Text("Le fichier MD n'est pas lisible.", style = Dictee.type.body, color = Dictee.colors.destructive)
             mdPresent -> Text("Lecture…", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             else -> {
-                Text("La synthèse reste à créer", style = Dictee.type.rowTitle, color = Dictee.colors.text)
-                Text(if (hasVtt) "Le VTT présent sera utilisé sans retranscrire l'audio." else "La synthèse pourra être créée lorsque le VTT sera disponible.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+                Text("La synthèse n'existe pas encore", style = Dictee.type.rowTitle, color = Dictee.colors.text)
+                Text("Utilise « Traiter avec Claude » ou « Traiter avec Gemini » pour la créer.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             }
         }
     }
@@ -264,7 +206,6 @@ internal fun RecordingDocuments(
 @Composable
 private fun RecordingBar(
     recording: Recording, badge: String, subject: String?, canRecover: Boolean, onBack: () -> Unit, onRecover: () -> Unit,
-    canRedoVtt: Boolean, canRedoMd: Boolean, onRedoVtt: () -> Unit, onRedoMd: () -> Unit,
     onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
     driveEnabled: Boolean, canLaunchAssistant: Boolean, onLaunchAssistant: (Assistant) -> Unit, onCheckDrive: () -> Unit,
 ) {
@@ -292,7 +233,7 @@ private fun RecordingBar(
                     color = when (badge) { "Erreur" -> colors.destructive; "Sur Drive" -> colors.success; else -> colors.textSecondary })
             }
         }
-        RecordingMenu(canRecover, onRecover, canRedoVtt, canRedoMd, onRedoVtt, onRedoMd, onDeleteEverywhere, onFreeSpace,
+        RecordingMenu(canRecover, onRecover, onDeleteEverywhere, onFreeSpace,
             driveEnabled, canLaunchAssistant, onLaunchAssistant, onCheckDrive)
     }
 }
@@ -304,7 +245,6 @@ private fun duration(recording: Recording): String =
 /** Menu de la fiche : « Récupérer à nouveau », grisé sans liaison avec le boîtier ou pendant une récupération. */
 @Composable
 internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
-    canRedoVtt: Boolean, canRedoMd: Boolean, onRedoVtt: () -> Unit, onRedoMd: () -> Unit,
     onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
     driveEnabled: Boolean = false, canLaunchAssistant: Boolean = false, onLaunchAssistant: (Assistant) -> Unit = {}, onCheckDrive: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
@@ -321,10 +261,6 @@ internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
                 onClick = { open = false; onDeleteEverywhere() })
             DropdownMenuItem(text = { Text("Libérer l'espace", style = Dictee.type.rowTitle) },
                 onClick = { open = false; onFreeSpace() })
-            DropdownMenuItem(text = { Text("Refaire le VTT et le MD", style = Dictee.type.rowTitle) }, enabled = canRedoVtt,
-                onClick = { open = false; onRedoVtt() })
-            DropdownMenuItem(text = { Text("Refaire le MD", style = Dictee.type.rowTitle) }, enabled = canRedoMd,
-                onClick = { open = false; onRedoMd() })
             Assistant.entries.forEach { assistant ->
                 DropdownMenuItem(text = { Text("Traiter avec ${assistant.label}", style = Dictee.type.rowTitle) }, enabled = canLaunchAssistant,
                     onClick = { open = false; onLaunchAssistant(assistant) })

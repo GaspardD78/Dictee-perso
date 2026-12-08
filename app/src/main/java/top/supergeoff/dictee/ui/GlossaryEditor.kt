@@ -17,18 +17,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import top.supergeoff.dictee.ComplementaryGlossary
-import top.supergeoff.dictee.TranscriptionSettingsForm
+import top.supergeoff.dictee.TreatmentForm
 
-/** Les bulles sont une représentation de lignes, pas un format réseau distinct. */
+/** Les bulles sont une représentation de lignes du texte du glossaire. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun GlossaryEditor(form: TranscriptionSettingsForm) {
+internal fun GlossaryEditor(form: TreatmentForm) {
     val draft by form.state.collectAsState()
     val enabled = draft.initialized && !draft.saving
     val entries = ComplementaryGlossary.entries(draft.glossary)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Glossaire complémentaire", style = Dictee.type.label, color = Dictee.colors.text)
-        Text("Ajoute un terme par ligne, par exemple : Terme (souvent entendu : a, b). Ce vocabulaire complète le glossaire du serveur s’il en possède un, sinon il sert d’indice de vocabulaire.",
+        Text("Ajoute un terme par ligne, par exemple : Terme (souvent entendu : a, b). L'assistant s'en sert pour écrire correctement les noms et les mots rares.",
             style = Dictee.type.caption, color = Dictee.colors.textSecondary)
         DicteeTextField(draft.glossaryInput, form::setGlossaryInput,
             enabled = enabled, placeholder = "Ajouter un terme",
@@ -55,9 +54,5 @@ internal fun GlossaryEditor(form: TranscriptionSettingsForm) {
         }
         Text("${entries.size} / 500 lignes · ${draft.glossary.codePointCount(0, draft.glossary.length)} / 20 000 caractères",
             style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-        if (ComplementaryGlossary.hasAdvisory(ComplementaryGlossary.append(draft.glossary, draft.glossaryInput))) {
-            Text("Certains services ignorent les lignes de plus de cinq mots ou terminées par un point, un point d’exclamation ou un point d’interrogation. Le texte reste transmis tel quel.",
-                style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-        }
     }
 }

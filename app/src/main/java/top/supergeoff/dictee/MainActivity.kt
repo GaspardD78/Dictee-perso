@@ -61,9 +61,7 @@ sealed class Screen {
     data class Detail(val name: String) : Screen()
     data object Settings : Screen()
     data object BoxSettings : Screen()
-    data object SynthesisSettings : Screen()
-    data object AssistantsSettings : Screen()
-    data object TranscriptionSettings : Screen()
+    data object TreatmentSettings : Screen()
     data object StorageSettings : Screen()
     data object Prompt : Screen()
     data object DriveFolders : Screen()
@@ -245,10 +243,8 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
                 } else {
                     RecordingsScreen(ui, model, onOpen = { push(Screen.Detail(it)) }, onSettings = { push(Screen.Settings) })
                 }
-            is Screen.Detail -> RecordingScreen(ui, screen.name, model, back, onSettings = { destination ->
-                push(SettingsRoutes.screen(destination))
-            })
-            Screen.Settings, Screen.BoxSettings, Screen.SynthesisSettings, Screen.AssistantsSettings, Screen.TranscriptionSettings, Screen.StorageSettings -> SettingsScreen(
+            is Screen.Detail -> RecordingScreen(ui, screen.name, model, back)
+            Screen.Settings, Screen.BoxSettings, Screen.TreatmentSettings, Screen.StorageSettings -> SettingsScreen(
                 ui = ui,
                 model = model,
                 onBack = back,
@@ -259,7 +255,7 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
                 page = checkNotNull(SettingsRoutes.page(screen)),
                 onPage = { page -> push(SettingsRoutes.screen(page)) },
             )
-            Screen.Prompt -> PromptScreen(model.synthesisForm, back)
+            Screen.Prompt -> PromptScreen(model.treatmentForm, back)
             Screen.DriveFolders -> DriveFolderScreen(ui, model, back)
             Screen.Journal -> JournalScreen(model, back)
         }

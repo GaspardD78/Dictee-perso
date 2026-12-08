@@ -13,10 +13,8 @@ class AssistantPipelineTest {
     private val mp3 = recording(FileKind.MP3)
     private fun input(
         r: Recording = mp3, local: LocalState = LocalState(driveEnabled = true), busy: Busy = Busy(), drive: DriveListing? = null,
-    ) = PipelineInput(r, local, busy, drive, true, true)
+    ) = PipelineInput(r, local, busy, drive, true)
     private fun waiting(a: Assistant = Assistant.CLAUDE) = LocalState(driveEnabled = true).withAssistantRequest(AssistantRequest(name, a, 1L))
-    private fun task(phase: TranscriptionPhase = TranscriptionPhase.TRACKING) =
-        TranscriptionTask("id", name, "Note-$name.mp3", "Note-$name.vtt", "folder", "hash", "url", "ref", "fr", "model", phase)
     private fun calc(i: PipelineInput) = RecordingPipeline.calculate(i)
 
     @Test fun twoLaunchButtonsAppearWhenTheVttOrTheMdIsMissing() {
@@ -44,12 +42,6 @@ class AssistantPipelineTest {
         assertEquals(2, calc(input(recording(), drive = listing)).assistantActions.size)
     }
 
-    @Test fun launchButtonsAreDisabledWhileAServerTaskIsActive() {
-        val local = LocalState(driveEnabled = true, transcriptionTasks = listOf(task()))
-        val actions = calc(input(local = local)).assistantActions
-        assertEquals(2, actions.size)
-        assertTrue(actions.none { it.enabled })
-    }
 
     @Test fun aWaitReplacesLaunchButtonsWithCheckAndCancel() {
         val actions = calc(input(local = waiting())).assistantActions
@@ -76,23 +68,8 @@ class AssistantPipelineTest {
         assertEquals("En attente de Claude", p.badge)
     }
 
-    @Test fun theAssistantBadgeNeverOverridesErrorRecoverySendingOrTranscription() {
-        val local = waiting()
-        assertEquals("Erreur", calc(input(local = local.withError(name, Step.SEND, "x"))).badge)
-        val onBox = Recording(name, RecordType.NOTE, 100, true, emptyMap(), DisplayState.OnBox)
-        assertEquals("Récupération 40 %", calc(input(onBox, local, Busy(recovering = name, recoveringPercent = 40))).badge)
-        assertEquals("Envoi…", calc(input(local = local, busy = Busy(sending = name))).badge)
-        assertEquals("Transcription…", calc(input(local = local.copy(transcriptionTasks = listOf(task())))).badge)
-    }
 
-    @Test fun theWaitDoesNotChangeThePrimaryServerAction() {
-        assertEquals(calc(input()).button?.action, calc(input(local = waiting())).button?.action)
-        assertEquals(PipelineAction.CREATE_VTT_AND_MD, calc(input(local = waiting())).button?.action)
-    }
 
-    @Test fun theWaitDoesNotTakeAQueueRank() {
-        assertEquals(null, calc(input(local = waiting())).queueRank)
-    }
 
     @Test fun anInvalidVttIsExplainedOnTheVttStepAndMdOnTheMdStep() {
         val issue = AssistantIssue(name, "v", "m", "En-tête WEBVTT absent.", FileKind.VTT)

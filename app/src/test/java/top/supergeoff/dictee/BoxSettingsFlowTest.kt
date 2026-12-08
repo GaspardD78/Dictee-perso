@@ -136,7 +136,7 @@ class BoxSettingsFlowTest {
         assertEquals(listOf(BoxStatus(100, 0L, 0L, 5, 0, 0)), published)
     }
 
-    @Test fun `une coupure ne conserve aucune intention a rejouer`() = runTest {
+    @Test fun `une coupure ne conserve ni erreur ni intention a rejouer`() = runTest {
         val store = LocalStateStore(file())
         val avant = LocalState(deviceAddress = address, boxStatus = BoxStatus(71, 100, 50, 9, 2, 1))
         store.save(avant)
@@ -149,8 +149,6 @@ class BoxSettingsFlowTest {
         assertEquals(listOf("Réglage non vérifié. Reconnecte le boîtier avant de réessayer."), messages)
         val persisted = store.load()
         assertEquals(avant.boxStatus, persisted.boxStatus)
-        assertTrue(persisted.transcriptionTasks.isEmpty())
-        assertTrue(persisted.automaticProcessingRequests.isEmpty())
         assertTrue(persisted.errors.isEmpty())
         assertEquals(listOf(Cmd.NOISE_REDUCTION), link.written.map { it[3].toInt() and 0xff })
     }
