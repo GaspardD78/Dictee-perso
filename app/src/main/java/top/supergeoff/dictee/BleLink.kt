@@ -51,7 +51,7 @@ class BleLink private constructor(
     private var writeChar: BluetoothGattCharacteristic? = null
     private val sources = mutableMapOf<UUID, Pair<LinkChannel, String>>()
 
-    @Volatile private var op: CompletableDeferred<Int>? = null
+    private val ops = GattOps()
     private val connected = CompletableDeferred<Int>()
 
     /** Complété quand Android confirme la coupure : seule cette confirmation permet de fermer l'objet GATT sans laisser la liaison ouverte. */
@@ -66,7 +66,7 @@ class BleLink private constructor(
                 journal("liaison Bluetooth coupée (statut $status)")
                 disconnected.complete(Unit)
                 connected.complete(-1)
-                op?.complete(-1)
+                ops.abort()
                 channel.close()
                 closeGatt(g)
                 reportClosed()
@@ -74,20 +74,20 @@ class BleLink private constructor(
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
-            journal("MTU $mtu (statut $status)")
-            op?.complete(status)
+            val used = ops.complete(GattOpKind.MTU, status)
+            journal("MTU $mtu (statut $status)" + if (used) "" else ", rappel ignoré : aucune demande de MTU en cours")
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            op?.complete(status)
+            ops.complete(GattOpKind.SERVICES, status)
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
-            op?.complete(status)
+            ops.complete(GattOpKind.DESCRIPTOR, status)
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
-            op?.complete(status)
+            ops.complete(GattOpKind.WRITE, status)
         }
 
         override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, value: ByteArray) {
@@ -116,16 +116,16 @@ class BleLink private constructor(
         channel.trySend(Notification(ch, value.copyOf(), source))
     }
 
-    /** Lance une opération GATT et attend son rappel. */
-    private suspend fun gattOp(what: String, timeoutMs: Long = 5_000, start: () -> Boolean): Int {
-        val d = CompletableDeferred<Int>()
-        op = d
+    /** Lance une opération GATT de type [kind] et attend le rappel de ce type. */
+    private suspend fun gattOp(what: String, kind: GattOpKind, timeoutMs: Long = 5_000, start: () -> Boolean): Int {
+        val d = ops.begin(kind)
         if (!start()) {
-            op = null
+            ops.clear(d)
             throw SessionException("$what impossible")
         }
-        val status = withTimeoutOrNull(timeoutMs) { d.await() } ?: throw SessionException("$what : pas de réponse")
-        op = null
+        val status = withTimeoutOrNull(timeoutMs) { d.await() }
+        ops.clear(d)
+        if (status == null) throw SessionException("$what : pas de réponse")
         if (status == -1) throw SessionException("liaison Bluetooth coupée pendant : $what")
         return status
     }
@@ -142,10 +142,16 @@ class BleLink private constructor(
         val state = withTimeoutOrNull(15_000) { connected.await() }
         if (state == null || state == -1) throw SessionException("boîtier injoignable")
 
-        runCatching { gattOp("demande de MTU") { g.requestMtu(247) } }
+        runCatching { gattOp("demande de MTU", GattOpKind.MTU) { g.requestMtu(247) } }
             .onFailure { journal("MTU non négocié : ${it.message}") }
-        val discovered = gattOp("découverte des services", 10_000) { g.discoverServices() }
+        val discovered = gattOp("découverte des services", GattOpKind.SERVICES, 10_000) { g.discoverServices() }
         if (discovered != BluetoothGatt.GATT_SUCCESS) throw SessionException("découverte des services refusée ($discovered)")
+        if (g.services.isEmpty()) {
+            // Découverte terminée sans aucun service : une seule nouvelle découverte avant d'abandonner.
+            journal("aucun service découvert, nouvelle découverte")
+            val again = gattOp("seconde découverte des services", GattOpKind.SERVICES, 10_000) { g.discoverServices() }
+            if (again != BluetoothGatt.GATT_SUCCESS) throw SessionException("découverte des services refusée ($again)")
+        }
 
         val toNotify = mutableListOf<BluetoothGattCharacteristic>()
         for (service in g.services) {
@@ -174,7 +180,7 @@ class BleLink private constructor(
         g.setCharacteristicNotification(c, true)
         val cccd = c.getDescriptor(CCCD) ?: return
         val value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-        val status = gattOp("activation des notifications de ${c.uuid}") {
+        val status = gattOp("activation des notifications de ${c.uuid}", GattOpKind.DESCRIPTOR) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 g.writeDescriptor(cccd, value) == BluetoothStatusCodes.SUCCESS
             } else {
@@ -189,7 +195,7 @@ class BleLink private constructor(
     override suspend fun write(frame: ByteArray) {
         val g = gatt ?: throw SessionException("liaison fermée")
         val c = writeChar ?: throw SessionException("caractéristique d'écriture absente")
-        gattOp("écriture d'une commande") {
+        gattOp("écriture d'une commande", GattOpKind.WRITE) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 g.writeCharacteristic(c, frame, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
             } else {
