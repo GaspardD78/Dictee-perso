@@ -15,8 +15,10 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,15 +54,21 @@ class BleLink private constructor(
     @Volatile private var op: CompletableDeferred<Int>? = null
     private val connected = CompletableDeferred<Int>()
 
+    /** Complété quand Android confirme la coupure : seule cette confirmation permet de fermer l'objet GATT sans laisser la liaison ouverte. */
+    private val disconnected = CompletableDeferred<Unit>()
+    private val gattClosed = AtomicBoolean(false)
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
                 connected.complete(status)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 journal("liaison Bluetooth coupée (statut $status)")
+                disconnected.complete(Unit)
                 connected.complete(-1)
                 op?.complete(-1)
                 channel.close()
+                closeGatt(g)
                 reportClosed()
             }
         }
@@ -92,6 +100,11 @@ class BleLink private constructor(
             // Android 13 et plus appellent aussi la variante ci-dessus : on ne traite ici que les versions antérieures.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) deliver(c, c.value ?: return)
         }
+    }
+
+    /** Libère l'objet GATT auprès d'Android, une seule fois. */
+    private fun closeGatt(g: BluetoothGatt) {
+        if (gattClosed.compareAndSet(false, true)) g.close()
     }
 
     private fun reportClosed() {
@@ -187,17 +200,30 @@ class BleLink private constructor(
         }
     }
 
+    /**
+     * Demande la coupure, attend sa confirmation par Android (2 secondes au plus), puis ferme le GATT. Fermer tout de suite après
+     * [BluetoothGatt.disconnect] peut laisser la liaison ouverte sans propriétaire : le boîtier, qui n'accepte qu'un appareil, refuse alors
+     * toute nouvelle connexion. L'attente se fait même si l'appelant est annulé.
+     */
     override suspend fun close() {
-        gatt?.let {
-            it.disconnect()
-            it.close()
+        withContext(NonCancellable) {
+            val g = gatt
+            gatt = null
+            if (g != null && !gattClosed.get()) {
+                if (!disconnected.isCompleted) {
+                    g.disconnect()
+                    val confirmed = withTimeoutOrNull(DISCONNECT_WAIT_MS) { disconnected.await() } != null
+                    journal(if (confirmed) "liaison Bluetooth fermée, coupure confirmée" else "liaison Bluetooth fermée de force, coupure non confirmée en ${DISCONNECT_WAIT_MS / 1000} s")
+                }
+                closeGatt(g)
+            }
+            channel.close()
+            reportClosed()
         }
-        gatt = null
-        channel.close()
-        reportClosed()
     }
 
     companion object {
+        private const val DISCONNECT_WAIT_MS = 2_000L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         /** Ouvre la liaison avec le boîtier mémorisé : connexion, MTU, services et notifications. [onClosed] reçoit la coupure de la liaison. */
