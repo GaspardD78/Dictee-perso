@@ -1,6 +1,6 @@
 # Dictée : spécification du produit
 
-Statut : ce document décrit la version 0.14.2. Les assistants Claude et Gemini remplacent entièrement l'ancien circuit de transcription et de synthèse par serveur. La recette sur appareil, la vérification Drive réelle et celle de l'APK signé restent à faire, ainsi que la recette matérielle des réglages du boîtier.
+Statut : ce document décrit la version 0.14.3. Les assistants Claude et Gemini remplacent entièrement l'ancien circuit de transcription et de synthèse par serveur. La recette sur appareil, la vérification Drive réelle et celle de l'APK signé restent à faire, ainsi que la recette matérielle des réglages du boîtier.
 
 Le protocole Bluetooth du MECHEN V05 est décrit dans [`protocole-v05.md`](protocole-v05.md).
 
@@ -151,7 +151,7 @@ L'app reprend l'état de la version 0.1.5 au premier lancement : elle garde l'ad
 
 ## Récupération par Bluetooth
 
-- La liaison s'ouvre au passage au premier plan, au toucher sur la pastille, au geste de rafraîchissement et après une association. Elle se ferme quand l'app passe en arrière-plan, sauf pendant une récupération ou une suppression du boîtier, et à la fin de l'opération faite en arrière-plan. À chaque fermeture, l'app demande la coupure, attend que Android la confirme (2 secondes au plus) avant de libérer le GATT, et le libère aussi dès que le boîtier coupe : une liaison laissée ouverte sans propriétaire empêche le boîtier, qui n'accepte qu'un appareil, de se reconnecter. Le journal note la confirmation ou son absence.
+- La liaison s'ouvre au passage au premier plan, au toucher sur la pastille, au geste de rafraîchissement et après une association. Elle se ferme quand l'app passe en arrière-plan, sauf pendant une récupération ou une suppression du boîtier, et à la fin de l'opération faite en arrière-plan. À chaque fermeture, l'app demande la coupure, attend que Android la confirme (2 secondes au plus) avant de libérer le GATT, et le libère aussi dès que le boîtier coupe : une liaison laissée ouverte sans propriétaire empêche le boîtier, qui n'accepte qu'un appareil, de se reconnecter. Le journal note la confirmation ou son absence. Chaque opération GATT (MTU, découverte des services, activation des notifications, écriture) n'est terminée que par le rappel de son propre type : un second rappel de MTU, que le boîtier ou Android peut envoyer, est ignoré et noté au journal, et ne termine pas la découverte des services. Une découverte qui ne trouve aucun service est refaite une fois.
 - La séquence de connexion et de lecture de la liste est celle de [`protocole-v05.md`](protocole-v05.md) : appairage rejoué, numéro de série, informations, mise à l'heure, `0x18` avec `00`, puis `0x0a`. La réponse à `0x05` est décodée à chaque ouverture de liaison — y compris lorsqu'elle sert une récupération, une suppression ou un réglage — et publiée avec l'adresse du boîtier avant les opérations qui utilisent la session. Une lecture reçue pour une adresse qui n'est plus associée est ignorée, et une coupure ou un échec de lecture conserve la dernière valeur valide sans la présenter comme fraîche.
 - Le transfert utilise `0x0b`. Le flux est écrit dans `<nom>.mp3.part`, dans le cache de l'app, puis contrôlé (taille annoncée et en-tête MP3). Le fichier valide est copié dans le dossier du téléphone sous `<Type>-<nom>.mp3`, en remplaçant un fichier du même nom en cas de nouvelle récupération, puis le fichier du cache est supprimé.
 - Les récupérations passent l'une après l'autre, de la plus ancienne à la plus récente. Une récupération interrompue ne lance aucune reprise Bluetooth automatique.
@@ -285,6 +285,7 @@ Le nommage remplace les étiquettes des locuteurs, c'est-à-dire la valeur des b
 | `FetchSchedule.kt` | Règle du travail périodique de récupération (attente ouverte, 2 heures) |
 | `RecordingSubject.kt` | Sujet d'un enregistrement tiré du titre `# …` du MD |
 | `LegacyCleanup.kt`, `TreatmentForm.kt`, `SpeakerRenamer.kt` | Nettoyage de l'ancien circuit au passage à la version 11, formulaire du glossaire et du prompt, réécriture groupée du VTT |
+| `GattOps.kt` | Attente de l’opération GATT en cours, terminée par le seul rappel de son type |
 | `GoogleDiagnostic.kt` | Messages des refus d'autorisation Google, ligne de journal, format de l'empreinte SHA-1 |
 | `Journal.kt` | Journal sur huit heures et ses filtres |
 | `LocalState.kt` | Lecture, écriture et reprise de `state.json` |
