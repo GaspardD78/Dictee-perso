@@ -39,7 +39,13 @@ const val DEFAULT_CLAUDE_TEMPLATE = """Traite l'enregistrement {{fichier}} de mo
 ({{lien_drive}}).
 1. Télécharge {{audio}} avec le connecteur Google Drive.
 2. Dans ton espace de travail, transcris-le avec faster-whisper (modèle medium,
-   int8, détection de langue, filtre VAD).
+   int8, détection de langue, filtre VAD : vad_filter=True, à garder).
+   Si des voix faibles semblent coupées, relance en baissant prudemment seulement
+   vad_parameters : threshold par pas de 0.05 (jamais sous 0.30) et speech_pad_ms
+   par pas de 100 (jamais au-delà de 800). Lis d'abord les valeurs par défaut de la
+   version installée avec VadOptions(). Relevé dans le code de
+   faster-whisper 1.2.1 : threshold 0.5, speech_pad_ms 400, min_silence_duration_ms 2000.
+   Après un réglage, contrôle qu'aucun passage sans parole n'est devenu une phrase.
 $GLOSSARY_LINES
 3. Sépare les locuteurs (empreintes speechbrain ECAPA + regroupement).
 4. Écris {{nom}}.vtt en WebVTT strict : « WEBVTT », segments
@@ -85,7 +91,13 @@ const val DEFAULT_CLAUDE_BATCH_TEMPLATE = """Traite ces {{nombre}} enregistremen
 Pour chaque fichier, l'un après l'autre :
 1. Télécharge le MP3 avec le connecteur Google Drive.
 2. Dans ton espace de travail, transcris-le avec faster-whisper (modèle medium,
-   int8, détection de langue, filtre VAD).
+   int8, détection de langue, filtre VAD : vad_filter=True, à garder).
+   Si des voix faibles semblent coupées, relance en baissant prudemment seulement
+   vad_parameters : threshold par pas de 0.05 (jamais sous 0.30) et speech_pad_ms
+   par pas de 100 (jamais au-delà de 800). Lis d'abord les valeurs par défaut de la
+   version installée avec VadOptions(). Relevé dans le code de
+   faster-whisper 1.2.1 : threshold 0.5, speech_pad_ms 400, min_silence_duration_ms 2000.
+   Après un réglage, contrôle qu'aucun passage sans parole n'est devenu une phrase.
 $GLOSSARY_LINES
 3. Sépare les locuteurs (empreintes speechbrain ECAPA + regroupement).
 4. Écris <nom du MP3>.vtt en WebVTT strict : « WEBVTT », segments
