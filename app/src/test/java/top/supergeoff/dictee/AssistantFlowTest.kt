@@ -12,9 +12,9 @@ class AssistantFlowTest {
     private val enabled = LocalState(driveEnabled = true, driveAccount = "account", chosenFolderId = "folder")
 
     private fun recording(
-        n: String = name, mp3: Boolean = true, vtt: Boolean = false, md: Boolean = false, onBox: Boolean = false,
+        n: String = name, mp3: Boolean = true, vtt: Boolean = false, md: Boolean = false, onBox: Boolean = false, size: Long = 480_000,
     ) = Recording(
-        n, RecordType.NOTE, 480_000, onBox,
+        n, RecordType.NOTE, size, onBox,
         buildMap {
             if (mp3) put(FileKind.MP3, PhoneFile(RecordName.fileName(RecordType.NOTE, n, FileKind.MP3), 480_000))
             if (vtt) put(FileKind.VTT, PhoneFile(RecordName.fileName(RecordType.NOTE, n, FileKind.VTT), 10))
@@ -28,7 +28,8 @@ class AssistantFlowTest {
     private fun plan(
         recording: Recording = recording(), local: LocalState = enabled, drive: DriveListing? = listing(mp3OnDrive),
         connected: Boolean = true, busy: Boolean = false, redoSummary: Boolean = false, hashes: Map<String, String> = emptyMap(),
-    ) = AssistantFlow.plan(recording, local, drive, connected, busy, redoSummary, hashes)
+        assistant: Assistant? = null, partsReady: Boolean = false,
+    ) = AssistantFlow.plan(recording, local, drive, connected, busy, redoSummary, hashes, assistant, partsReady)
 
     private fun run(vararg steps: FlowStep, kind: MessageKind = MessageKind.COMPLETE) = FlowPlan.Run(steps.toList(), kind)
 
@@ -161,5 +162,56 @@ class AssistantFlowTest {
             AssistantFlow.exclusionSummary(mapOf("a" to BatchExclusion.WAITING, "b" to BatchExclusion.DONE)))
         assertEquals("1 enregistrement ignoré (sans MP3).", AssistantFlow.exclusionSummary(mapOf("a" to BatchExclusion.NO_MP3)))
         assertNull(AssistantFlow.exclusionSummary(emptyMap()))
+    }
+
+    private val longMp3OnDrive = DriveFile("fileA", "Note-$name.mp3", 16_000_000)
+    private fun long(mp3: Boolean = true, onBox: Boolean = false, vtt: Boolean = false) = recording(mp3 = mp3, onBox = onBox, vtt = vtt, size = 16_000_000)
+
+    @Test fun aLongMp3IsCutIntoPartsBeforeTheLaunch() {
+        assertEquals(run(FlowStep.UPLOAD_PARTS, FlowStep.LAUNCH), plan(recording = long(), drive = listing(longMp3OnDrive)))
+        assertEquals(run(FlowStep.UPLOAD_MP3, FlowStep.UPLOAD_PARTS, FlowStep.LAUNCH), plan(recording = long(), drive = listing()))
+    }
+
+    @Test fun thePartsAreNotCutAgainOnceTheyAreOnDrive() {
+        assertEquals(run(FlowStep.LAUNCH), plan(recording = long(), drive = listing(longMp3OnDrive), partsReady = true))
+        assertEquals(run(FlowStep.UPLOAD_MP3, FlowStep.LAUNCH), plan(recording = long(), drive = listing(), partsReady = true))
+    }
+
+    @Test fun aLongMp3OnlyOnTheBoxIsRecoveredFirstEvenWhenDriveHasIt() {
+        assertEquals(run(FlowStep.RECOVER, FlowStep.UPLOAD_MP3, FlowStep.UPLOAD_PARTS, FlowStep.LAUNCH),
+            plan(recording = long(mp3 = false, onBox = true), drive = listing()))
+        assertEquals(run(FlowStep.RECOVER, FlowStep.UPLOAD_PARTS, FlowStep.LAUNCH),
+            plan(recording = long(mp3 = false, onBox = true), drive = listing(longMp3OnDrive)))
+        assertEquals(FlowPlan.Refused("Le boîtier est hors de portée. Rapproche-le et réessaie."),
+            plan(recording = long(mp3 = false, onBox = true), drive = listing(longMp3OnDrive), connected = false))
+    }
+
+    @Test fun aLongMp3OnlyOnDriveCannotBeCut() {
+        assertEquals(FlowPlan.Refused("Ce MP3 est trop long pour Claude et n'est plus sur le téléphone. Récupère-le d'abord."),
+            plan(recording = long(mp3 = false), drive = listing(longMp3OnDrive)))
+    }
+
+    @Test fun aLongRecordingWithATranscriptOnlyNeedsTheSummary() {
+        assertEquals(run(FlowStep.UPLOAD_VTT, FlowStep.LAUNCH, kind = MessageKind.SUMMARY_ONLY), plan(recording = long(vtt = true), drive = listing(longMp3OnDrive)))
+    }
+
+    @Test fun geminiCannotReadTheAudioSoItNeedsAnExistingTranscript() {
+        val refused = FlowPlan.Refused("Gemini ne lit pas l'audio sur Drive. Transcris d'abord avec Claude, puis refais la synthèse avec Gemini.")
+        assertEquals(refused, plan(assistant = Assistant.GEMINI))
+        assertEquals(run(FlowStep.UPLOAD_VTT, FlowStep.LAUNCH, kind = MessageKind.SUMMARY_ONLY), plan(recording = recording(vtt = true), assistant = Assistant.GEMINI))
+        assertEquals(run(FlowStep.LAUNCH), plan(assistant = Assistant.CLAUDE))
+    }
+
+    @Test fun aBatchLeavesLongRecordingsOutAndRefusesGemini() {
+        val shortOne = recording()
+        val longOne = recording(n = other, size = 16_000_000)
+        val batch = AssistantFlow.planBatch(listOf(shortOne, longOne), enabled, listing(mp3OnDrive), connected = true, busyNames = emptySet())
+        batch as BatchPlan.Run
+        assertEquals(listOf(name), batch.included)
+        assertEquals(mapOf(other to BatchExclusion.TOO_LONG), batch.excluded)
+        assertEquals(FlowPlan.Refused("Rien à traiter : 1 enregistrement ignoré (trop long, à traiter seul)."),
+            AssistantFlow.planBatch(listOf(longOne), enabled, listing(), connected = true, busyNames = emptySet()))
+        assertEquals(FlowPlan.Refused("Gemini ne lit pas l'audio sur Drive. Transcris d'abord avec Claude, puis refais la synthèse avec Gemini."),
+            AssistantFlow.planBatch(listOf(shortOne), enabled, listing(mp3OnDrive), connected = true, busyNames = emptySet(), assistant = Assistant.GEMINI))
     }
 }

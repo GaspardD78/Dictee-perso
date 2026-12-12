@@ -141,4 +141,34 @@ class AssistantTemplatesTest {
         assertEquals("Modèle enregistré. Variables inconnues, laissées telles quelles : {{foo}}, {{bar}}",
             AssistantMessage.savedMessage("{{foo}} {{nom}} {{bar}}"))
     }
+
+    private val parts = PartsFolder(
+        DriveFolder("P1", "Note-20260101120000.parties"),
+        listOf(DriveFile("F1", "Note-20260101120000_01.mp3", 3), DriveFile("F2", "Note-20260101120000_02.mp3", 2)),
+    )
+
+    @Test fun theAudioVariableIsJustTheMp3WhenItIsNotCut() {
+        assertEquals("Télécharge le MP3.", render("Télécharge {{audio}}."))
+    }
+
+    @Test fun theAudioVariableListsThePartsToGlueBackInOrderWhenTheMp3IsCut() {
+        val out = AssistantMessage.render("Télécharge {{audio}}.", recording, "fileA", "D", synthesis, parts = parts)
+        assertTrue(out.contains("les 2 parties du MP3 (dossier « Note-20260101120000.parties » : https://drive.google.com/drive/folders/P1)"))
+        assertTrue(out.contains("- Note-20260101120000_01.mp3 : https://drive.google.com/file/d/F1/view\n- Note-20260101120000_02.mp3 : https://drive.google.com/file/d/F2/view"))
+        assertTrue(out.contains("Recolle-les dans cet ordre en un seul MP3"))
+        assertFalse(out.contains("{{"))
+    }
+
+    @Test fun theDriveLinkPointsToThePartsFolderWhenTheMp3IsCut() {
+        assertEquals("https://drive.google.com/drive/folders/P1",
+            AssistantMessage.render("{{lien_drive}}", recording, "fileA", "D", synthesis, parts = parts))
+        assertEquals("https://drive.google.com/file/d/fileA/view", render("{{lien_drive}}"))
+    }
+
+    @Test fun theClaudeDefaultTemplateAsksForTheAudioThroughTheAudioVariable() {
+        assertTrue(DEFAULT_CLAUDE_TEMPLATE.contains("1. Télécharge {{audio}} avec le connecteur Google Drive."))
+        assertFalse(AssistantMessage.render(DEFAULT_CLAUDE_TEMPLATE, recording, "fileA", "D", DEFAULT_SYNTHESIS_PROMPT, parts = parts).contains("{{"))
+        assertTrue("audio" in AssistantMessage.variablesFor(MessageKind.COMPLETE))
+        assertFalse("audio" in AssistantMessage.variablesFor(MessageKind.BATCH))
+    }
 }
