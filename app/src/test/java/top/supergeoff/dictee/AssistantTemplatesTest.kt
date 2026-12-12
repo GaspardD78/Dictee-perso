@@ -171,4 +171,39 @@ class AssistantTemplatesTest {
         assertTrue("audio" in AssistantMessage.variablesFor(MessageKind.COMPLETE))
         assertFalse("audio" in AssistantMessage.variablesFor(MessageKind.BATCH))
     }
+
+    private val claudeTranscriptionTemplates = listOf(DEFAULT_CLAUDE_TEMPLATE, DEFAULT_CLAUDE_BATCH_TEMPLATE)
+
+    @Test fun claudeTemplatesKeepTheVadFilterOn() {
+        for (t in claudeTranscriptionTemplates) assertTrue(t.contains("vad_filter=True"))
+    }
+
+    @Test fun claudeTemplatesExplainHowToLowerTheVadCarefullyWithTheDefaultsOfTheVersionChecked() {
+        for (t in claudeTranscriptionTemplates) {
+            assertTrue(t.contains("Si des voix faibles semblent coupées"))
+            // Seuls ces deux réglages bougent, par petits pas et avec une borne.
+            assertTrue(t.contains("threshold"))
+            assertTrue(t.contains("speech_pad_ms"))
+            assertTrue(t.contains("jamais sous 0.30"))
+            assertTrue(t.contains("jamais au-delà de 800"))
+            // Valeurs par défaut relevées dans faster-whisper 1.2.1 (faster_whisper/vad.py, VadOptions).
+            assertTrue(t.contains("VadOptions()"))
+            assertTrue(t.contains("faster-whisper 1.2.1 : threshold 0.5, speech_pad_ms 400, min_silence_duration_ms 2000"))
+        }
+    }
+
+    @Test fun noDefaultTemplateFiltersOrDenoisesTheAudio() {
+        val all = claudeTranscriptionTemplates + listOf(DEFAULT_CLAUDE_SUMMARY_TEMPLATE, DEFAULT_GEMINI_TEMPLATE,
+            DEFAULT_GEMINI_SUMMARY_TEMPLATE, DEFAULT_GEMINI_BATCH_TEMPLATE)
+        for (t in all) for (word in listOf("ffmpeg", "highpass", "dynaudnorm", "afftdn", "arnndn", "RNNoise", "DeepFilterNet")) {
+            assertFalse("$word ne doit pas figurer dans un modèle par défaut", t.contains(word))
+        }
+    }
+
+    @Test fun theClaudeStepsStayNumberedInOrder() {
+        for (t in claudeTranscriptionTemplates) {
+            val numbers = Regex("""(?m)^(\d+)\. """).findAll(t).map { it.groupValues[1].toInt() }.toList()
+            assertEquals((1..numbers.size).toList(), numbers)
+        }
+    }
 }
