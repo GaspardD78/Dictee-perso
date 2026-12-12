@@ -4,6 +4,7 @@ package top.supergeoff.dictee
 enum class FlowStep(val label: String) {
     RECOVER("Récupération du MP3…"),
     UPLOAD_MP3("Envoi du MP3 sur Drive…"),
+    UPLOAD_PARTS("Découpe et envoi des parties…"),
     UPLOAD_VTT("Envoi de la transcription sur Drive…"),
     LAUNCH("Ouverture de Chrome…"),
 }
@@ -22,7 +23,7 @@ sealed class FlowPlan {
 /** Pourquoi un enregistrement n'est pas dans un lot. */
 enum class BatchExclusion(val label: String) {
     BUSY("en cours"), WAITING("en attente"), DONE("déjà traité"), RECOVERY_ERROR("récupération en erreur"),
-    OUT_OF_RANGE("boîtier hors de portée"), NO_MP3("sans MP3"),
+    OUT_OF_RANGE("boîtier hors de portée"), NO_MP3("sans MP3"), TOO_LONG("trop long, à traiter seul"),
 }
 
 sealed class BatchPlan : FlowPlan() {
@@ -40,10 +41,18 @@ sealed class BatchPlan : FlowPlan() {
 object AssistantFlow {
     private const val DRIVE_DISABLED = "Active l'envoi vers Drive pour utiliser un assistant."
     private const val OUT_OF_RANGE = "Le boîtier est hors de portée. Rapproche-le et réessaie."
+    private const val GEMINI_NO_AUDIO =
+        "Gemini ne lit pas l'audio sur Drive. Transcris d'abord avec Claude, puis refais la synthèse avec Gemini."
+    private const val LONG_NOT_ON_PHONE = "Ce MP3 est trop long pour Claude et n'est plus sur le téléphone. Récupère-le d'abord."
 
+    /**
+     * [assistant] nul : pas de règle propre à l'assistant. [partsReady] : les parties du MP3 long viennent d'être déposées sur Drive
+     * (l'étape [FlowStep.UPLOAD_PARTS] est faite).
+     */
     fun plan(
         recording: Recording, local: LocalState, drive: DriveListing?, connected: Boolean, busy: Boolean,
         redoSummary: Boolean = false, documentHashes: Map<String, String> = emptyMap(),
+        assistant: Assistant? = null, partsReady: Boolean = false,
     ): FlowPlan {
         if (!local.driveEnabled) return FlowPlan.Refused(DRIVE_DISABLED, needsDriveSettings = true)
         local.assistantRequests.firstOrNull { it.recordingName == recording.name }?.let {
@@ -59,13 +68,15 @@ object AssistantFlow {
             else listOf(FlowStep.UPLOAD_VTT, FlowStep.LAUNCH)
             return FlowPlan.Run(steps, MessageKind.SUMMARY_ONLY)
         }
-        return planMp3(recording, local, drive, connected)
+        if (assistant == Assistant.GEMINI) return FlowPlan.Refused(GEMINI_NO_AUDIO)
+        return planMp3(recording, local, drive, connected, partsReady)
     }
 
-    private fun planMp3(recording: Recording, local: LocalState, drive: DriveListing?, connected: Boolean): FlowPlan {
+    private fun planMp3(recording: Recording, local: LocalState, drive: DriveListing?, connected: Boolean, partsReady: Boolean): FlowPlan {
         val onDrive = drive?.let { mp3Entries(recording.name, it) }.orEmpty()
         if (onDrive.size > 1) return FlowPlan.Refused("Plusieurs MP3 portent ce nom dans le dossier Drive.")
         val run = { steps: List<FlowStep> -> FlowPlan.Run(steps, MessageKind.COMPLETE) }
+        if (Mp3Splitter.needsSplit(recording.size)) return planLongMp3(recording, local, onDrive.isNotEmpty(), connected, partsReady)
         if (onDrive.isNotEmpty()) return run(listOf(FlowStep.LAUNCH))
         val recoveryFailed = Step.RECOVER in local.errors[recording.name].orEmpty()
         val hasMp3 = FileKind.MP3 in recording.phoneFiles
@@ -78,11 +89,31 @@ object AssistantFlow {
         }
     }
 
-    /** Plan d'un message unique pour plusieurs enregistrements. */
+    /**
+     * MP3 trop gros pour Claude : le fichier complet reste sur Drive comme avant, et ses parties sont coupées depuis la copie du téléphone,
+     * qui doit donc être complète.
+     */
+    private fun planLongMp3(recording: Recording, local: LocalState, onDrive: Boolean, connected: Boolean, partsReady: Boolean): FlowPlan {
+        val hasCompleteCopy = FileKind.MP3 in recording.phoneFiles && Step.RECOVER !in local.errors[recording.name].orEmpty()
+        val recover = !hasCompleteCopy
+        if (recover && !recording.onBox) return FlowPlan.Refused(LONG_NOT_ON_PHONE)
+        if (recover && !connected) return FlowPlan.Refused(OUT_OF_RANGE)
+        val steps = buildList {
+            if (recover) add(FlowStep.RECOVER)
+            if (!onDrive) add(FlowStep.UPLOAD_MP3)
+            if (!partsReady) add(FlowStep.UPLOAD_PARTS)
+            add(FlowStep.LAUNCH)
+        }
+        return FlowPlan.Run(steps, MessageKind.COMPLETE)
+    }
+
+    /** Plan d'un message unique pour plusieurs enregistrements. Un enregistrement trop long pour un seul MP3 se traite seul. */
     fun planBatch(
         recordings: List<Recording>, local: LocalState, drive: DriveListing?, connected: Boolean, busyNames: Set<String>,
+        assistant: Assistant? = null,
     ): FlowPlan {
         if (!local.driveEnabled) return FlowPlan.Refused(DRIVE_DISABLED, needsDriveSettings = true)
+        if (assistant == Assistant.GEMINI) return FlowPlan.Refused(GEMINI_NO_AUDIO)
         val included = mutableListOf<String>()
         val recover = mutableListOf<String>()
         val upload = mutableListOf<String>()
@@ -95,6 +126,7 @@ object AssistantFlow {
                 name in busyNames -> BatchExclusion.BUSY
                 local.assistantRequests.any { it.recordingName == name } -> BatchExclusion.WAITING
                 FileKind.VTT in recording.phoneFiles && FileKind.MD in recording.phoneFiles -> BatchExclusion.DONE
+                Mp3Splitter.needsSplit(recording.size) -> BatchExclusion.TOO_LONG
                 Step.RECOVER in local.errors[name].orEmpty() -> BatchExclusion.RECOVERY_ERROR
                 onDrive || hasMp3 -> null
                 recording.onBox -> if (connected) null else BatchExclusion.OUT_OF_RANGE

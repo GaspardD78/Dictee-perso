@@ -37,7 +37,7 @@ private const val GLOSSARY_LINES = """   Utilise ce glossaire pour écrire corre
 /** Modèles par défaut : ``null`` dans les réglages suit le modèle par défaut, y compris s'il change dans une version ultérieure. */
 const val DEFAULT_CLAUDE_TEMPLATE = """Traite l'enregistrement {{fichier}} de mon dossier Google Drive « {{dossier}} »
 ({{lien_drive}}).
-1. Télécharge le MP3 avec le connecteur Google Drive.
+1. Télécharge {{audio}} avec le connecteur Google Drive.
 2. Dans ton espace de travail, transcris-le avec faster-whisper (modèle medium,
    int8, détection de langue, filtre VAD).
 $GLOSSARY_LINES
@@ -147,12 +147,12 @@ data class AssistantTemplates(
 /** Construction du message envoyé à un assistant. Sans dépendance Android. */
 object AssistantMessage {
     val VARIABLES: List<String> = listOf(
-        "fichier", "nom", "lien_drive", "dossier", "type", "date", "duree", "synthese", "glossaire", "vtt", "lien_vtt", "liste_fichiers", "nombre",
+        "fichier", "nom", "lien_drive", "audio", "dossier", "type", "date", "duree", "synthese", "glossaire", "vtt", "lien_vtt", "liste_fichiers", "nombre",
     )
 
     /** Variables qui ont une valeur dans la variante [kind] ; les autres restent telles quelles dans le message. */
     fun variablesFor(kind: MessageKind): List<String> = when (kind) {
-        MessageKind.COMPLETE -> listOf("fichier", "nom", "lien_drive", "dossier", "type", "date", "duree", "synthese", "glossaire")
+        MessageKind.COMPLETE -> listOf("fichier", "nom", "lien_drive", "audio", "dossier", "type", "date", "duree", "synthese", "glossaire")
         MessageKind.SUMMARY_ONLY -> listOf("fichier", "nom", "dossier", "type", "date", "duree", "synthese", "glossaire", "vtt", "lien_vtt")
         MessageKind.BATCH -> listOf("dossier", "synthese", "glossaire", "liste_fichiers", "nombre")
     }
@@ -200,13 +200,21 @@ object AssistantMessage {
 
     /**
      * Message complet pour un enregistrement. [synthesisPrompt] est rendu avant d'être inséré, sans transcription : les intervenants y valent
-     * « Non disponible ». [driveFileId] est l'identifiant Drive du MP3 ; il ne peut pas être vide.
+     * « Non disponible ». [driveFileId] est l'identifiant Drive du MP3 ; il ne peut pas être vide. Avec [parts], le MP3 est trop gros pour un
+     * seul import : `{{lien_drive}}` devient le lien du dossier des parties et `{{audio}}` les liste, à recoller dans l'ordre.
      */
     fun render(
         template: String, recording: Recording, driveFileId: String, folderName: String, synthesisPrompt: String, glossary: String = "",
+        parts: PartsFolder? = null,
     ): String {
         require(driveFileId.isNotBlank()) { "Identifiant Drive du MP3 absent" }
-        return fill(template, MessageKind.COMPLETE, glossary, recordingValues(recording, folderName, synthesisPrompt) + ("lien_drive" to driveLink(driveFileId)))
+        val audio = parts?.let {
+            "les ${it.files.size} parties du MP3 (dossier « ${it.folder.name} » : ${it.link}), dans cet ordre :\n${it.fileList}\n" +
+                "   Recolle-les dans cet ordre en un seul MP3 (par exemple avec cat) avant de transcrire, " +
+                "pour que les locuteurs gardent la même lettre sur toute la durée"
+        } ?: "le MP3"
+        val link = parts?.link ?: driveLink(driveFileId)
+        return fill(template, MessageKind.COMPLETE, glossary, recordingValues(recording, folderName, synthesisPrompt) + ("lien_drive" to link) + ("audio" to audio))
     }
 
     /** Message « synthèse seule » : [vttFileId] est l'identifiant Drive de la transcription (`<nom>.vtt`) ; il ne peut pas être vide. */

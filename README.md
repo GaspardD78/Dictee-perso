@@ -12,7 +12,7 @@ L'application réunit les enregistrements du boîtier, du téléphone et de Driv
 
 ## État
 
-La version actuelle est la 0.14.3. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
+La version actuelle est la 0.15.0. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
 
 ## Matériel
 

@@ -63,9 +63,10 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         return DriveFolder(id, name)
     }
 
-    /** Premier dossier de ce nom hors corbeille, n'importe où dans le Drive, parmi ceux que l'app peut voir. */
-    fun findFolder(name: String): DriveFolder? {
-        val q = "name = '${escape(name)}' and mimeType = '$FOLDER_MIME' and trashed = false"
+    /** Premier dossier de ce nom hors corbeille, dans [parentId] s'il est donné, sinon n'importe où dans le Drive, parmi ceux que l'app peut voir. */
+    fun findFolder(name: String, parentId: String? = null): DriveFolder? {
+        val inParent = parentId?.let { " and '${escape(it)}' in parents" }.orEmpty()
+        val q = "name = '${escape(name)}' and mimeType = '$FOLDER_MIME' and trashed = false$inParent"
         val url = "$API/files?q=${enc(q)}&fields=${enc("files(id,name)")}&spaces=drive"
         val found = JSONObject(ok(send("GET", url))).optJSONArray("files")
         if (found == null || found.length() == 0) return null
@@ -73,12 +74,12 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         return DriveFolder(folder.getString("id"), folder.optString("name", name))
     }
 
-    /** Crée un dossier de ce nom à la racine du Drive. */
-    fun createFolder(name: String): DriveFolder {
+    /** Crée un dossier de ce nom dans [parentId], à la racine du Drive par défaut. */
+    fun createFolder(name: String, parentId: String = "root"): DriveFolder {
         val meta = JSONObject()
             .put("name", name)
             .put("mimeType", FOLDER_MIME)
-            .put("parents", JSONArray().put("root"))
+            .put("parents", JSONArray().put(parentId))
         val created = JSONObject(ok(send("POST", "$API/files?fields=${enc("id,name")}", jsonBody(meta))))
         return DriveFolder(created.getString("id"), created.optString("name", name))
     }

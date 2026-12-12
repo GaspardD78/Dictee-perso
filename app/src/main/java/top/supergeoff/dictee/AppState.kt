@@ -929,8 +929,8 @@ class AppModel(
         val busy = deletionProtectedNames() + current.busy.treating.keys
         val plan = if (recordings.size == 1) {
             AssistantFlow.plan(recordings.single(), local, current.drive, connected, recordings.single().name in busy,
-                treatment.redoSummary, current.documentHashes)
-        } else AssistantFlow.planBatch(recordings, local, current.drive, connected, busy)
+                treatment.redoSummary, current.documentHashes, treatment.assistant, partsFolders.containsKey(recordings.single().name))
+        } else AssistantFlow.planBatch(recordings, local, current.drive, connected, busy, treatment.assistant)
         when (plan) {
             is FlowPlan.Refused -> {
                 say(plan.reason)
@@ -965,7 +965,67 @@ class AppModel(
             FlowStep.RECOVER -> recover(stepNames, stepHook(treatment, step))
             FlowStep.UPLOAD_MP3 -> sendWithoutDialog(stepNames, DriveSendChoice.MP3_ONLY, stepHook(treatment, step))
             FlowStep.UPLOAD_VTT -> sendWithoutDialog(stepNames, DriveSendChoice.VTT_ONLY, stepHook(treatment, step))
+            FlowStep.UPLOAD_PARTS -> scope.launch { uploadParts(stepNames.single(), stepHook(treatment, step)) }
             FlowStep.LAUNCH -> launchAssistant(treatment, kind, recordings, local)
+        }
+    }
+
+    /** Dossiers Drive des parties déjà déposées pendant cette session, par enregistrement. Une relance les redépose sans renvoyer ce qui y est. */
+    private val partsFolders = ConcurrentHashMap<String, PartsFolder>()
+
+    /**
+     * Étape « Découpe et envoi des parties » d'un MP3 trop long pour Claude : le MP3 du téléphone est coupé entre deux trames en parties de dix
+     * minutes, déposées dans un dossier `<nom>.parties` du dossier Drive choisi. Le MP3 d'origine n'est ni modifié ni remplacé.
+     */
+    private suspend fun uploadParts(name: String, hook: StepHook) {
+        if (liveFlow.value.sending) { say("Un envoi est déjà en cours. Réessaie dans un instant."); return }
+        val admission = recoveryDeletionGuard.admitSend(setOf(name)) ?: run { say("Suppression en cours, envoi annulé."); return }
+        jobs.begin()
+        hook.start()
+        liveFlow.update { it.copy(sending = true, sendNames = setOf(name)) }
+        try {
+            if (!authorizeOrAsk { hook.resume() }) return
+            recoverySafety.withTransferLock {
+                val captured = localRepository.awaitInitialized()
+                val uri = captured.phoneTreeUri?.toUri() ?: return@withTransferLock
+                val account = captured.driveAccount?.takeIf { it.isNotBlank() } ?: run {
+                    say("Adresse du compte Google indisponible, envoi annulé.")
+                    return@withTransferLock
+                }
+                readPhone()
+                if (!phoneFlow.value.ok) { say(PHONE_FOLDER_LOST); return@withTransferLock }
+                val recording = buildUi(captured, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
+                    .recordings.firstOrNull { it.name == name }
+                val file = recording?.phoneFiles?.get(FileKind.MP3) ?: run { say("Le MP3 n'est pas sur le téléphone."); return@withTransferLock }
+                startWork()
+                try {
+                    partsFolders[name] = withContext(Dispatchers.IO) {
+                        val drive = driveClientForCapturedAccount(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), account, auth::tokens)
+                        val (folder, _) = resolveFolder(captured, drive)
+                        val store = PhoneFolder(app, uri)
+                        val open = { store.open(file.fileName) }
+                        val parts = Mp3Splitter.plan(open)
+                        journal.add(Source.DRIVE, "${file.fileName} coupé en ${parts.size} parties de moins de ${Mp3Splitter.PART_SECONDS / 60} min")
+                        PartsJob(drive, journal).run(folder.id, recording.type, name, parts, open) { done, total ->
+                            publishSend(name, Progress(ProgressKind.SEND, minOf(done + 1, total), total, Progress.UNKNOWN))
+                        }
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: IllegalArgumentException) {
+                    journal.error(Source.DRIVE, "${file.fileName} : ${reasonOf(e)}")
+                    say("Ce MP3 ne se découpe pas : ${reasonOf(e).replaceFirstChar { it.lowercase() }}.")
+                } catch (e: Exception) {
+                    journal.error(Source.DRIVE, "parties de ${file.fileName} : ${reasonOf(e)}")
+                    say(if (e is DriveException && e.code == 401) DriveClient.RENEW_MESSAGE else reasonOf(e))
+                }
+                readDrive()
+            }
+        } finally {
+            jobs.end()
+            admission.close()
+            liveFlow.update { it.copy(sending = false, send = null, sendName = null, sendNames = emptySet()) }
+            hook.finish()
         }
     }
 
@@ -985,7 +1045,10 @@ class AppModel(
                 MessageKind.COMPLETE -> {
                     val recording = recordings.single()
                     val mp3 = AssistantFlow.driveMp3(recording.name, drive) ?: run { say("Le MP3 n'est pas sur Drive. Réessaie."); return }
-                    message = AssistantMessage.render(template, recording, mp3.id, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    val parts = if (Mp3Splitter.needsSplit(recording.size)) {
+                        partsFolders[recording.name] ?: run { say("Les parties du MP3 ne sont pas sur Drive. Réessaie."); return }
+                    } else null
+                    message = AssistantMessage.render(template, recording, mp3.id, folderName, local.effectiveSynthesisPrompt, local.glossary, parts)
                     journalLine = AssistantLaunch.journalLine(assistant, mp3.name)
                 }
                 MessageKind.SUMMARY_ONLY -> {

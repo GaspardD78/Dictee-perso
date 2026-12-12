@@ -62,6 +62,13 @@ object RecordName {
     fun fileName(type: RecordType, name: String, kind: FileKind): String =
         "${type.label}-$name.${kind.ext}"
 
+    /** Nom d'une partie d'un MP3 long, par exemple `Call-20261030160502_03.mp3` : l'indice tient sur au moins deux chiffres et sur autant que le nombre de parties. */
+    fun partFileName(type: RecordType, name: String, index: Int, total: Int): String =
+        "${type.label}-${name}_${index.toString().padStart(maxOf(2, total.toString().length), '0')}.mp3"
+
+    /** Nom du dossier Drive qui reçoit les parties d'un MP3 long, par exemple `Call-20261030160502.parties`. */
+    fun partsFolderName(type: RecordType, name: String): String = "${type.label}-$name.parties"
+
     /** Date et heure de l'enregistrement, lues dans son nom. Lève une exception si le nom n'est pas une date qui existe. */
     fun dateTime(name: String): LocalDateTime = LocalDateTime.parse(name, timestampFormat)
 
