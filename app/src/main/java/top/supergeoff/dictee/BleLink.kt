@@ -18,6 +18,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -126,7 +127,7 @@ class BleLink private constructor(
         val status = withTimeoutOrNull(timeoutMs) { d.await() }
         ops.clear(d)
         if (status == null) throw SessionException("$what : pas de réponse")
-        if (status == -1) throw SessionException("liaison Bluetooth coupée pendant : $what")
+        if (status == -1) throw LinkDroppedException("liaison Bluetooth coupée pendant : $what")
         return status
     }
 
@@ -230,21 +231,40 @@ class BleLink private constructor(
 
     companion object {
         private const val DISCONNECT_WAIT_MS = 2_000L
+        private const val OPEN_ATTEMPTS = 3
+        private const val RETRY_DELAY_MS = 1_000L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
-        /** Ouvre la liaison avec le boîtier mémorisé : connexion, MTU, services et notifications. [onClosed] reçoit la coupure de la liaison. */
+        /**
+         * Ouvre la liaison avec le boîtier mémorisé : connexion, MTU, services et notifications. [onClosed] reçoit la coupure de la liaison.
+         * Le boîtier raccroche environ 5 secondes après la connexion s'il n'a rien reçu : si la liaison est coupée pendant l'ouverture
+         * (découverte des services trop lente), l'ouverture est refaite, [OPEN_ATTEMPTS] fois au plus.
+         */
         suspend fun connect(context: Context, address: String, journal: (String) -> Unit, onClosed: () -> Unit = {}): BleLink {
-            val link = BleLink(journal, onClosed)
-            try {
-                link.open(context, address)
-            } catch (e: Exception) {
-                link.close()
-                throw e
+            var attempt = 1
+            while (true) {
+                // La coupure d'un essai qui va être refait ne doit pas marquer comme coupée la liaison de l'essai suivant.
+                var willRetry = false
+                val link = BleLink(journal) { if (!willRetry) onClosed() }
+                try {
+                    link.open(context, address)
+                    return link
+                } catch (e: Exception) {
+                    willRetry = e is LinkDroppedException && attempt < OPEN_ATTEMPTS
+                    link.close()
+                    if (e !is LinkDroppedException) throw e
+                    if (!willRetry) throw SessionException(e.message ?: "liaison Bluetooth coupée")
+                    journal("${e.message}, nouvelle tentative ${attempt + 1}/$OPEN_ATTEMPTS")
+                    attempt++
+                    delay(RETRY_DELAY_MS)
+                }
             }
-            return link
         }
     }
 }
+
+/** Liaison coupée par le boîtier pendant l'ouverture : l'ouverture peut être refaite. */
+private class LinkDroppedException(message: String) : Exception(message)
 
 private const val NAME_PREFIX = "MECHEN"
 
