@@ -243,14 +243,17 @@ class BleLink private constructor(
         suspend fun connect(context: Context, address: String, journal: (String) -> Unit, onClosed: () -> Unit = {}): BleLink {
             var attempt = 1
             while (true) {
-                val link = BleLink(journal, onClosed)
+                // La coupure d'un essai qui va être refait ne doit pas marquer comme coupée la liaison de l'essai suivant.
+                var willRetry = false
+                val link = BleLink(journal) { if (!willRetry) onClosed() }
                 try {
                     link.open(context, address)
                     return link
                 } catch (e: Exception) {
+                    willRetry = e is LinkDroppedException && attempt < OPEN_ATTEMPTS
                     link.close()
                     if (e !is LinkDroppedException) throw e
-                    if (attempt >= OPEN_ATTEMPTS) throw SessionException(e.message ?: "liaison Bluetooth coupée")
+                    if (!willRetry) throw SessionException(e.message ?: "liaison Bluetooth coupée")
                     journal("${e.message}, nouvelle tentative ${attempt + 1}/$OPEN_ATTEMPTS")
                     attempt++
                     delay(RETRY_DELAY_MS)
