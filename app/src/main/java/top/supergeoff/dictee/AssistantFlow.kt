@@ -46,19 +46,24 @@ object AssistantFlow {
     private const val LONG_NOT_ON_PHONE = "Ce MP3 est trop long pour Claude et n'est plus sur le téléphone. Récupère-le d'abord."
 
     /**
+     * [redoTranscription] relance tout depuis l'audio, même si la transcription et la synthèse existent : seul Claude lit l'audio.
      * [assistant] nul : pas de règle propre à l'assistant. [partsReady] : les parties du MP3 long viennent d'être déposées sur Drive
      * (l'étape [FlowStep.UPLOAD_PARTS] est faite).
      */
     fun plan(
         recording: Recording, local: LocalState, drive: DriveListing?, connected: Boolean, busy: Boolean,
         redoSummary: Boolean = false, documentHashes: Map<String, String> = emptyMap(),
-        assistant: Assistant? = null, partsReady: Boolean = false,
+        assistant: Assistant? = null, partsReady: Boolean = false, redoTranscription: Boolean = false,
     ): FlowPlan {
         if (!local.driveEnabled) return FlowPlan.Refused(DRIVE_DISABLED, needsDriveSettings = true)
         local.assistantRequests.firstOrNull { it.recordingName == recording.name }?.let {
             return FlowPlan.Refused("En attente de ${it.assistant.label}.")
         }
         if (busy) return FlowPlan.Refused("Traitement en cours.")
+        if (redoTranscription) {
+            if (assistant == Assistant.GEMINI) return FlowPlan.Refused(GEMINI_NO_AUDIO)
+            return planMp3(recording, local, drive, connected, partsReady)
+        }
         val hasVtt = FileKind.VTT in recording.phoneFiles
         val hasMd = FileKind.MD in recording.phoneFiles
         if (redoSummary && !hasVtt) return FlowPlan.Refused("La transcription n'existe pas encore.")

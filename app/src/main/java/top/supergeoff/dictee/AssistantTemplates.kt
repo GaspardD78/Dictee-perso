@@ -15,10 +15,12 @@ data class DriveFileRef(val id: String, val md5Checksum: String?)
 
 /**
  * Traitement lancé dans Chrome, en attente de ses fichiers. [replaceMd] est non nul pour « Refaire la synthèse » : l'instantané des `<nom>.md`
- * présents sur Drive au lancement, dont aucun ne compte comme le nouveau MD.
+ * présents sur Drive au lancement, dont aucun ne compte comme le nouveau MD. [replaceVtt] l'est aussi pour « Refaire la transcription »,
+ * avec l'instantané des `<nom>.vtt`.
  */
 data class AssistantRequest(
     val recordingName: String, val assistant: Assistant, val requestedAtMillis: Long, val replaceMd: List<DriveFileRef>? = null,
+    val replaceVtt: List<DriveFileRef>? = null,
 )
 
 /** Fichier copié depuis Drive : sa provenance reste valable tant que le fichier local garde cette empreinte. */

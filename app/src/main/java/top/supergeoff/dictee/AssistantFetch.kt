@@ -14,7 +14,7 @@ enum class FetchAction {
     /** Déjà refusé et inchangé depuis (même identifiant, même somme md5). */ UNCHANGED,
 }
 
-/** [replace] : le fichier local de ce type est remplacé (l'ancien passe en `.old`) ; seul « Refaire la synthèse » le demande. */
+/** [replace] : le fichier local de ce type est remplacé (l'ancien passe en `.old`) ; seuls « Refaire la synthèse » (le MD) et « Refaire la transcription » (le VTT et le MD) le demandent. */
 data class FetchPlanItem(val kind: FileKind, val action: FetchAction, val file: DriveFile?, val replace: Boolean = false)
 
 /** Choix des fichiers à récupérer, provenance et état. Sans dépendance Android. */
@@ -28,7 +28,7 @@ object AssistantFetch {
     fun plan(
         recording: Recording, remote: List<DriveFile>, issues: List<AssistantIssue>, request: AssistantRequest? = null,
     ): List<FetchPlanItem> = kinds.map { kind ->
-        val snapshot = request?.replaceMd?.takeIf { kind == FileKind.MD }
+        val snapshot = request?.snapshotFor(kind)
         if (kind in recording.phoneFiles && snapshot == null) return@map FetchPlanItem(kind, FetchAction.SKIP_LOCAL, null)
         val fileName = RecordName.fileName(recording.type, recording.name, kind)
         val matching = remote.filter { it.name == fileName && (snapshot == null || DriveFileRef(it.id, it.md5Checksum) !in snapshot) }
@@ -45,10 +45,17 @@ object AssistantFetch {
         FetchPlanItem(kind, action, file.takeIf { action == FetchAction.DOWNLOAD }, replace = snapshot != null && action == FetchAction.DOWNLOAD)
     }
 
-    /** Les `<nom>.md` présents sur Drive, à garder dans la demande « Refaire la synthèse » : aucun d'eux ne compte comme le nouveau MD. */
-    fun snapshotOf(recording: Recording, remote: List<DriveFile>): List<DriveFileRef> {
-        val mdName = RecordName.fileName(recording.type, recording.name, FileKind.MD)
-        return remote.filter { it.name == mdName }.map { DriveFileRef(it.id, it.md5Checksum) }
+    /** Instantané des fichiers de ce type de document dans la demande : aucun d'eux ne compte comme le nouveau fichier. Nul : rien à remplacer. */
+    private fun AssistantRequest.snapshotFor(kind: FileKind): List<DriveFileRef>? = when (kind) {
+        FileKind.MD -> replaceMd
+        FileKind.VTT -> replaceVtt
+        else -> null
+    }
+
+    /** Les `<nom>.md` (ou `<nom>.vtt`) présents sur Drive, à garder dans la demande « Refaire… » : aucun d'eux ne compte comme le nouveau fichier. */
+    fun snapshotOf(recording: Recording, remote: List<DriveFile>, kind: FileKind = FileKind.MD): List<DriveFileRef> {
+        val fileName = RecordName.fileName(recording.type, recording.name, kind)
+        return remote.filter { it.name == fileName }.map { DriveFileRef(it.id, it.md5Checksum) }
     }
 
     /**
@@ -139,7 +146,13 @@ object AssistantFetch {
             state = state.copy(recordingSubjects = state.recordingSubjects + (recording.name to subject))
         }
         val arrived = outcome.fetched.map { it.kind }.toSet()
-        val complete = if (request?.replaceMd != null) FileKind.MD in arrived else kinds.all { it in recording.phoneFiles || it in arrived }
+        val replaced = kinds.filter { request?.snapshotFor(it) != null }
+        // Un fichier de remplacement déjà copié par une récupération précédente (identifiant absent de l'instantané) compte comme arrivé.
+        fun replacementArrived(kind: FileKind): Boolean = kind in arrived || state.fetchedDocuments.any { doc ->
+            doc.fileName == RecordName.fileName(recording.type, recording.name, kind) &&
+                request?.snapshotFor(kind)?.none { it.id == doc.driveFileId } == true
+        }
+        val complete = if (replaced.isNotEmpty()) replaced.all(::replacementArrived) else kinds.all { it in recording.phoneFiles || it in arrived }
         return if (complete) state.withoutAssistantRequest(recording.name) else state
     }
 }
