@@ -56,6 +56,10 @@ data class LocalState(
     val recordingSubjects: Map<String, String> = emptyMap(),
     /** Prompt de synthèse choisi par l'utilisateur ; null suit le prompt par défaut. */
     val synthesisPrompt: String? = null,
+    /** Profils de synthèse nommés, choisis au lancement d'un traitement ; le prompt ci-dessus reste le profil « Standard ». */
+    val synthesisProfiles: List<SynthesisProfile> = emptyList(),
+    /** Dernier profil choisi au lancement, présélectionné la fois suivante ; null pour « Standard ». */
+    val lastProfile: String? = null,
     /** Glossaire transmis à l'assistant, une entrée par ligne. */
     val glossary: String = "",
     val driveSendChoice: DriveSendChoice = DriveSendChoice.ALL_FILES,
@@ -85,6 +89,12 @@ data class LocalState(
     /** Prompt de synthèse en vigueur. */
     val effectiveSynthesisPrompt: String get() = synthesisPrompt ?: DEFAULT_SYNTHESIS_PROMPT
 
+    /** Prompt du profil [profile] ; le prompt standard quand le nom est nul ou ne correspond à aucun profil. */
+    fun promptFor(profile: String?): String = synthesisProfiles.firstOrNull { it.name == profile }?.prompt ?: effectiveSynthesisPrompt
+
+    /** Choix proposés au lancement : « Standard », puis les profils dans l'ordre. */
+    val profileChoices: List<String> get() = listOf(SynthesisProfiles.STANDARD) + synthesisProfiles.map { it.name }
+
     /** Ouvre l'attente d'un enregistrement ; une attente déjà ouverte pour lui est remplacée. */
     fun withAssistantRequest(request: AssistantRequest): LocalState = copy(
         assistantRequests = assistantRequests.filterNot { it.recordingName == request.recordingName } + request,
@@ -97,8 +107,8 @@ data class LocalState(
     /** Ferme les attentes dont l'enregistrement a désormais son VTT et son MD sur le téléphone, quelle qu'en soit la provenance. */
     fun withoutCompletedAssistantRequests(recordings: List<Recording>): LocalState {
         val done = recordings.filter { FileKind.VTT in it.phoneFiles && FileKind.MD in it.phoneFiles }.map { it.name }.toSet()
-        // Une demande « Refaire la synthèse » part d'un VTT et d'un MD déjà présents : elle se ferme à l'arrivée du nouveau MD.
-        fun closed(request: AssistantRequest) = request.recordingName in done && request.replaceMd == null
+        // Une demande « Refaire la synthèse » ou « Refaire la transcription » part d'un VTT et d'un MD déjà présents : elle se ferme à l'arrivée du nouveau MD.
+        fun closed(request: AssistantRequest) = request.recordingName in done && request.replaceMd == null && request.replaceVtt == null
         return if (assistantRequests.none(::closed)) this
         else copy(assistantRequests = assistantRequests.filterNot(::closed))
     }
@@ -217,6 +227,10 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
             .put("theme", state.theme.name)
             .put("recordingSubjects", JSONObject().apply { state.recordingSubjects.forEach { (name, subject) -> put(name, subject) } })
             .put("synthesisPrompt", state.synthesisPrompt ?: JSONObject.NULL)
+            .put("synthesisProfiles", JSONArray().apply {
+                state.synthesisProfiles.forEach { put(JSONObject().put("name", it.name).put("prompt", it.prompt)) }
+            })
+            .put("lastProfile", state.lastProfile ?: JSONObject.NULL)
             .put("glossary", state.glossary)
             .put("driveSendChoice", state.driveSendChoice.name)
             .put("driveReceipts", JSONArray().apply {
@@ -252,9 +266,8 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
                 state.assistantRequests.forEach {
                     put(JSONObject().put("recordingName", it.recordingName).put("assistant", it.assistant.name)
                         .put("requestedAtMillis", it.requestedAtMillis)
-                        .put("replaceMd", it.replaceMd?.let { refs ->
-                            JSONArray().apply { refs.forEach { ref -> put(JSONObject().put("id", ref.id).put("md5Checksum", ref.md5Checksum ?: JSONObject.NULL)) } }
-                        } ?: JSONObject.NULL))
+                        .put("replaceMd", refsJson(it.replaceMd))
+                        .put("replaceVtt", refsJson(it.replaceVtt)))
                 }
             })
             .put("fetchedDocuments", JSONArray().apply {
@@ -289,6 +302,10 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
                 subjects.keys().asSequence().mapNotNull { name -> subjects.stringOrNull(name)?.let { name to it } }.toMap()
             }.orEmpty() else emptyMap(),
             synthesisPrompt = if (version >= 11) json.stringOrNull("synthesisPrompt") else legacyPrompt(json, version),
+            synthesisProfiles = json.arrayOrNull("synthesisProfiles")?.let { array ->
+                List(array.length()) { i -> array.getJSONObject(i).let { SynthesisProfile(it.getString("name"), it.getString("prompt")) } }
+            }.orEmpty(),
+            lastProfile = json.stringOrNull("lastProfile"),
             glossary = if (version >= 11) json.stringOrNull("glossary").orEmpty() else legacyGlossary(json),
             driveSendChoice = if (version >= 7) {
                 val choiceName = json.getString("driveSendChoice")
@@ -360,9 +377,15 @@ class LocalStateStore(private val file: File, private val rename: (File, File) -
     private fun readAssistantRequests(array: JSONArray): List<AssistantRequest> = List(array.length()) { i ->
         val o = array.getJSONObject(i)
         AssistantRequest(o.getString("recordingName"), enumNamed(Assistant.entries.toTypedArray(), o.getString("assistant"), "Assistant"),
-            o.getLong("requestedAtMillis"), o.arrayOrNull("replaceMd")?.let { refs ->
-                List(refs.length()) { j -> refs.getJSONObject(j).let { DriveFileRef(it.getString("id"), it.stringOrNull("md5Checksum")) } }
-            })
+            o.getLong("requestedAtMillis"), readRefs(o.arrayOrNull("replaceMd")), readRefs(o.arrayOrNull("replaceVtt")))
+    }
+
+    private fun refsJson(refs: List<DriveFileRef>?): Any = refs?.let {
+        JSONArray().apply { it.forEach { ref -> put(JSONObject().put("id", ref.id).put("md5Checksum", ref.md5Checksum ?: JSONObject.NULL)) } }
+    } ?: JSONObject.NULL
+
+    private fun readRefs(refs: JSONArray?): List<DriveFileRef>? = refs?.let {
+        List(it.length()) { j -> it.getJSONObject(j).let { o -> DriveFileRef(o.getString("id"), o.stringOrNull("md5Checksum")) } }
     }
 
     private fun readFetchedDocuments(array: JSONArray): List<FetchedDocument> = List(array.length()) { i ->

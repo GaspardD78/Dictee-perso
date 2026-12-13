@@ -133,8 +133,10 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
             onDeleteEverywhere = { model.requestDeletion(DeletionMode.EVERYWHERE, setOf(name)) },
             onFreeSpace = { model.requestDeletion(DeletionMode.FREE_SPACE, setOf(name)) },
             canRedoSummary = vtt != null && assistantWait == null && name !in ui.busy.treating,
+            canRedoTranscription = vtt != null && assistantWait == null && name !in ui.busy.treating,
             defaultAssistant = ui.local.defaultAssistant,
             onRedoSummary = { model.treat(listOf(name), it, redoSummary = true) },
+            onRedoTranscription = { model.treat(listOf(name), Assistant.CLAUDE, redoTranscription = true) },
             onHelp = model::showHelp)
         Column(
             modifier = Modifier
@@ -214,7 +216,8 @@ internal fun RecordingDocuments(
 private fun RecordingBar(
     recording: Recording, badge: String, subject: String?, canRecover: Boolean, onBack: () -> Unit, onRecover: () -> Unit,
     onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
-    canRedoSummary: Boolean, defaultAssistant: Assistant, onRedoSummary: (Assistant) -> Unit, onHelp: () -> Unit,
+    canRedoSummary: Boolean, canRedoTranscription: Boolean, defaultAssistant: Assistant, onRedoSummary: (Assistant) -> Unit,
+    onRedoTranscription: () -> Unit, onHelp: () -> Unit,
 ) {
     val colors = Dictee.colors
     Row(
@@ -241,7 +244,7 @@ private fun RecordingBar(
             }
         }
         IconAction(R.drawable.ic_info, "Comment ça marche", onHelp)
-        RecordingMenu(canRecover, onRecover, onDeleteEverywhere, onFreeSpace, canRedoSummary, defaultAssistant, onRedoSummary)
+        RecordingMenu(canRecover, onRecover, onDeleteEverywhere, onFreeSpace, canRedoSummary, defaultAssistant, onRedoSummary, canRedoTranscription, onRedoTranscription)
     }
 }
 
@@ -253,7 +256,8 @@ private fun duration(recording: Recording): String =
 @Composable
 internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
     onDeleteEverywhere: () -> Unit, onFreeSpace: () -> Unit,
-    canRedoSummary: Boolean = false, defaultAssistant: Assistant = Assistant.CLAUDE, onRedoSummary: (Assistant) -> Unit = {}) {
+    canRedoSummary: Boolean = false, defaultAssistant: Assistant = Assistant.CLAUDE, onRedoSummary: (Assistant) -> Unit = {},
+    canRedoTranscription: Boolean = false, onRedoTranscription: () -> Unit = {}) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconAction(R.drawable.ic_more, "Plus d'actions") { open = true }
@@ -272,6 +276,8 @@ internal fun RecordingMenu(canRecover: Boolean, onRecover: () -> Unit,
                 DropdownMenuItem(text = { Text("Refaire la synthèse avec ${assistant.label}", style = Dictee.type.rowTitle) }, enabled = canRedoSummary,
                     onClick = { open = false; onRedoSummary(assistant) })
             }
+            DropdownMenuItem(text = { Text("Refaire la transcription avec Claude", style = Dictee.type.rowTitle) }, enabled = canRedoTranscription,
+                onClick = { open = false; onRedoTranscription() })
             DropdownMenuItem(
                 text = { Text(text = "Récupérer à nouveau", style = Dictee.type.rowTitle) },
                 enabled = canRecover,

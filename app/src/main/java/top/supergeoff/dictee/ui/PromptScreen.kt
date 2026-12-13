@@ -29,6 +29,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import top.supergeoff.dictee.SynthesisPrompt
+import top.supergeoff.dictee.SynthesisProfiles
 import top.supergeoff.dictee.TreatmentForm
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -46,6 +47,31 @@ fun PromptScreen(form: TreatmentForm, onBack: () -> Unit) {
             modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text("Profil de synthèse", style = Dictee.type.label, color = Dictee.colors.text)
+            Text("Avec au moins un profil, l'app te demande lequel utiliser à chaque lancement. Le prompt « Standard » sert quand tu n'en as aucun.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                (listOf<String?>(null) + draft.profiles.map { it.name }).forEach { name ->
+                    val selected = draft.editing == name
+                    val label = (name ?: SynthesisProfiles.STANDARD) + if (selected) " ✓" else ""
+                    if (selected) PrimaryButton(label, enabled = enabled) { form.selectProfile(name) }
+                    else SecondaryButton(label, enabled = enabled) { form.selectProfile(name) }
+                }
+            }
+            val missing = SynthesisProfiles.STARTERS.filter { starter -> draft.profiles.none { it.name == starter.name } }
+            if (missing.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                missing.forEach { SecondaryButton("Ajouter « ${it.name} »", enabled = enabled) { form.addStarter(it.name) } }
+            }
+            DicteeTextField(
+                value = TextFieldValue(draft.newName, TextRange(draft.newName.length)),
+                onValueChange = { form.setNewName(it.text) },
+                enabled = enabled,
+                minHeight = 48.dp,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Nom du nouveau profil" },
+            )
+            SecondaryButton("Créer un profil avec ce nom", enabled = enabled && draft.newName.isNotBlank()) { form.createProfile() }
+            draft.editing?.let { editing ->
+                SecondaryButton("Supprimer le profil « $editing »", enabled = enabled) { form.deleteProfile(editing) }
+            }
             Text("Ces instructions sont insérées dans le message envoyé à l'assistant, à la place de {{synthese}}. Elles décrivent comment écrire la synthèse.", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("{{type}}", "{{date}}", "{{duree}}", "{{intervenants}}").forEach { variable ->
@@ -59,7 +85,7 @@ fun PromptScreen(form: TreatmentForm, onBack: () -> Unit) {
                 }
             }
             Text("Les valeurs viennent de l’enregistrement. Tant que la transcription n'existe pas, les intervenants valent « Non disponible ».", style = Dictee.type.caption, color = Dictee.colors.textSecondary)
-            Text("Instructions et format Markdown", style = Dictee.type.label, color = Dictee.colors.text)
+            Text(draft.editing?.let { "Instructions du profil « $it »" } ?: "Instructions et format Markdown", style = Dictee.type.label, color = Dictee.colors.text)
             DicteeTextField(
                 value = editor,
                 onValueChange = { editor = it; form.setPrompt(it.text) },
@@ -79,7 +105,7 @@ fun PromptScreen(form: TreatmentForm, onBack: () -> Unit) {
         ) {
             draft.message?.let { Text(it, style = Dictee.type.bodySm, color = Dictee.colors.text, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
             PrimaryButton(
-                if (draft.saving) "Enregistrement…" else "Enregistrer le prompt",
+                if (draft.saving) "Enregistrement…" else if (draft.editing != null) "Enregistrer le profil" else "Enregistrer le prompt",
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
             ) { form.submitPrompt() }

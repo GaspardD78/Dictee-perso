@@ -249,6 +249,7 @@ private fun Navigation(ui: UiState, model: AppModel, stack: SnapshotStateList<Sc
         popScreen(stack, screen)?.let { closed -> saveable.removeState(closed.toString()) }
     }
     BackHandler(enabled = stack.size > 1, onBack = back)
+    ui.profileChoice?.let { choice -> top.supergeoff.dictee.ui.ProfileChoiceSheet(choice, model::chooseProfile, model::dismissProfileChoice) }
     ui.help?.let { help -> top.supergeoff.dictee.ui.AssistantHelpSheet(help.canContinue, model::confirmHelp, model::dismissHelp) }
     // Un refus du parcours qui demande l'envoi vers Drive mène aux réglages de Drive, une seule fois.
     LaunchedEffect(ui.settingsRequest) {

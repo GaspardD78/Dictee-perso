@@ -65,6 +65,7 @@ data class UiState(
     val noticeAction: NoticeAction? = null,
     val lastGoogleDenial: GoogleDenial? = null,
     val help: HelpSheet? = null,
+    val profileChoice: ProfileChoice? = null,
     /** Vrai quand un parcours demande d'ouvrir les réglages de Drive ; l'écran le consomme avec [AppModel.dismissSettingsRequest]. */
     val settingsRequest: Boolean = false,
 ) {
@@ -88,6 +89,9 @@ class StepHook(val start: () -> Unit, val finish: () -> Unit, val resume: () -> 
 
 /** Feuille « Comment ça marche » : [canContinue] vrai avant un premier lancement, faux quand elle s'ouvre depuis l'icône « ? ». */
 data class HelpSheet(val canContinue: Boolean)
+
+/** Choix du profil de synthèse avant un lancement : [options] commence par « Standard », [selected] est le dernier profil utilisé. */
+data class ProfileChoice(val options: List<String>, val selected: String)
 
 internal fun recordingListPresentation(recording: Recording, ui: UiState): PipelinePresentation =
     RecordingPipeline.calculate(PipelineInput(recording, ui.local, ui.busy, ui.drive,
@@ -157,6 +161,7 @@ private data class Live(
     val noticeAction: NoticeAction? = null,
     val lastGoogleDenial: GoogleDenial? = null,
     val help: HelpSheet? = null,
+    val profileChoice: ProfileChoice? = null,
     val settingsRequest: Boolean = false,
 )
 
@@ -863,27 +868,58 @@ class AppModel(
     /** Parcours en cours ; [tried] garde les étapes déjà lancées, pour qu'une étape sans effet ne boucle pas. */
     private data class Treatment(
         val names: List<String>, val assistant: Assistant, val redoSummary: Boolean, val tried: Set<FlowStep> = emptySet(),
+        val redoTranscription: Boolean = false, val profile: String? = null, val profileAsked: Boolean = false,
     )
 
     @Volatile private var pendingHelp: Treatment? = null
+    @Volatile private var pendingProfile: Treatment? = null
 
     /**
      * « Traiter avec <assistant> » pour un ou plusieurs enregistrements : récupération du MP3 si besoin, envoi du MP3 seul sur Drive,
      * puis message copié et Chrome ouvert. Un seul enregistrement suit son parcours ; plusieurs partagent un seul message.
-     * [redoSummary] refait la seule synthèse d'une transcription existante. La feuille d'aide s'ouvre avant le premier lancement.
+     * [redoSummary] refait la seule synthèse d'une transcription existante, [redoTranscription] relance transcription et synthèse depuis
+     * l'audio. La feuille d'aide s'ouvre avant le premier lancement.
      */
-    fun treat(names: List<String>, assistant: Assistant? = null, redoSummary: Boolean = false) {
+    fun treat(names: List<String>, assistant: Assistant? = null, redoSummary: Boolean = false, redoTranscription: Boolean = false) {
         if (names.isEmpty()) return
         scope.launch {
             val local = localRepository.awaitInitialized()
-            val treatment = Treatment(names, assistant ?: local.defaultAssistant, redoSummary)
+            val treatment = Treatment(names, assistant ?: local.defaultAssistant, redoSummary, redoTranscription = redoTranscription)
             if (!local.assistantHelpSeen) {
                 pendingHelp = treatment
                 liveFlow.update { it.copy(help = HelpSheet(canContinue = true)) }
                 return@launch
             }
-            treatNext(treatment)
+            askProfileThenTreat(treatment, local)
         }
+    }
+
+    /** Avec des profils de synthèse, le choix se fait avant chaque lancement ; sans profil, le prompt standard part sans question. */
+    private suspend fun askProfileThenTreat(treatment: Treatment, local: LocalState) {
+        if (local.synthesisProfiles.isEmpty() || treatment.profileAsked) {
+            treatNext(treatment)
+            return
+        }
+        pendingProfile = treatment
+        val selected = local.lastProfile?.takeIf { it in local.profileChoices } ?: SynthesisProfiles.STANDARD
+        liveFlow.update { it.copy(profileChoice = ProfileChoice(local.profileChoices, selected)) }
+    }
+
+    /** Profil choisi dans la feuille : il est retenu pour la fois suivante, puis le parcours reprend avec son prompt. */
+    fun chooseProfile(choice: String) {
+        val treatment = pendingProfile.also { pendingProfile = null }
+        liveFlow.update { it.copy(profileChoice = null) }
+        if (treatment == null) return
+        val profile = choice.takeIf { it != SynthesisProfiles.STANDARD }
+        scope.launch {
+            update { it.copy(lastProfile = profile) }.await()
+            treatNext(treatment.copy(profile = profile, profileAsked = true))
+        }
+    }
+
+    fun dismissProfileChoice() {
+        pendingProfile = null
+        liveFlow.update { it.copy(profileChoice = null) }
     }
 
     /** « Continuer » de la feuille d'aide : [dontShowAgain] garde qu'elle a été vue, puis le parcours reprend. */
@@ -892,7 +928,7 @@ class AppModel(
         liveFlow.update { it.copy(help = null) }
         scope.launch {
             if (dontShowAgain && update { it.copy(assistantHelpSeen = true) }.await().isFailure) return@launch
-            treatment?.let { treatNext(it) }
+            treatment?.let { askProfileThenTreat(it, localRepository.awaitInitialized()) }
         }
     }
 
@@ -929,7 +965,8 @@ class AppModel(
         val busy = deletionProtectedNames() + current.busy.treating.keys
         val plan = if (recordings.size == 1) {
             AssistantFlow.plan(recordings.single(), local, current.drive, connected, recordings.single().name in busy,
-                treatment.redoSummary, current.documentHashes, treatment.assistant, partsFolders.containsKey(recordings.single().name))
+                treatment.redoSummary, current.documentHashes, treatment.assistant, partsFolders.containsKey(recordings.single().name),
+                treatment.redoTranscription)
         } else AssistantFlow.planBatch(recordings, local, current.drive, connected, busy, treatment.assistant)
         when (plan) {
             is FlowPlan.Refused -> {
@@ -1039,6 +1076,7 @@ class AppModel(
             val folderName = local.knownFolders.firstOrNull { it.id == local.chosenFolderId }?.name ?: DriveClient.DEFAULT_FOLDER
             val template = local.assistantTemplates.templateFor(assistant, kind)
             val snapshots = mutableMapOf<String, List<DriveFileRef>>()
+            val vttSnapshots = mutableMapOf<String, List<DriveFileRef>>()
             val message: String
             val journalLine: String
             when (kind) {
@@ -1048,7 +1086,12 @@ class AppModel(
                     val parts = if (Mp3Splitter.needsSplit(recording.size)) {
                         partsFolders[recording.name] ?: run { say("Les parties du MP3 ne sont pas sur Drive. Réessaie."); return }
                     } else null
-                    message = AssistantMessage.render(template, recording, mp3.id, folderName, local.effectiveSynthesisPrompt, local.glossary, parts)
+                    if (treatment.redoTranscription) {
+                        val listing = listFolderReadonly(local) ?: run { say("Impossible de lire le dossier Drive. Réessaie."); return }
+                        snapshots[recording.name] = AssistantFetch.snapshotOf(recording, listing)
+                        vttSnapshots[recording.name] = AssistantFetch.snapshotOf(recording, listing, FileKind.VTT)
+                    }
+                    message = AssistantMessage.render(template, recording, mp3.id, folderName, local.promptFor(treatment.profile), local.glossary, parts)
                     journalLine = AssistantLaunch.journalLine(assistant, mp3.name)
                 }
                 MessageKind.SUMMARY_ONLY -> {
@@ -1058,20 +1101,20 @@ class AppModel(
                         val listing = listFolderReadonly(local) ?: run { say("Impossible de lire le dossier Drive. Réessaie."); return }
                         snapshots[recording.name] = AssistantFetch.snapshotOf(recording, listing)
                     }
-                    message = AssistantMessage.renderSummaryOnly(template, recording, vtt.id, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    message = AssistantMessage.renderSummaryOnly(template, recording, vtt.id, folderName, local.promptFor(treatment.profile), local.glossary)
                     journalLine = AssistantLaunch.journalLine(assistant, vtt.name)
                 }
                 MessageKind.BATCH -> {
                     val files = recordings.map { recording ->
                         recording to (AssistantFlow.driveMp3(recording.name, drive)?.id ?: run { say("Un MP3 n'est pas sur Drive. Réessaie."); return })
                     }
-                    message = AssistantMessage.renderBatch(template, files, folderName, local.effectiveSynthesisPrompt, local.glossary)
+                    message = AssistantMessage.renderBatch(template, files, folderName, local.promptFor(treatment.profile), local.glossary)
                     journalLine = AssistantLaunch.batchJournalLine(assistant, files.size)
                 }
             }
             val now = System.currentTimeMillis()
             val saved = update { state ->
-                names.fold(state) { acc, name -> acc.withAssistantRequest(AssistantRequest(name, assistant, now, snapshots[name])) }
+                names.fold(state) { acc, name -> acc.withAssistantRequest(AssistantRequest(name, assistant, now, snapshots[name], vttSnapshots[name])) }
             }.await()
             if (saved.isFailure) return
             journal.add(Source.ASSISTANT, journalLine)
@@ -1125,7 +1168,8 @@ class AppModel(
         }
         val candidates = recordings().filter { r ->
             if (only != null) r.name == only
-            else AssistantFetch.eligibleForRefresh(r, local) && (FileKind.VTT !in r.phoneFiles || FileKind.MD !in r.phoneFiles)
+            else AssistantFetch.eligibleForRefresh(r, local) &&
+                (FileKind.VTT !in r.phoneFiles || FileKind.MD !in r.phoneFiles || local.assistantRequests.any { it.recordingName == r.name })
         }
         if (candidates.isEmpty()) return
         if (manual) { if (!authorizeReadonlyOrAsk { checkAssistantFiles(only!!) }) return }
@@ -1143,11 +1187,11 @@ class AppModel(
             var wrote = false
             for (recording in candidates) {
                 local = localFlow
-                val items = AssistantFetch.plan(recording, remote, local.assistantIssues)
+                val request = local.assistantRequests.firstOrNull { it.recordingName == recording.name }
+                val items = AssistantFetch.plan(recording, remote, local.assistantIssues, request)
                 val outcome = if (items.any { it.action == FetchAction.DOWNLOAD })
                     withContext(Dispatchers.IO) { AssistantFetchJob(client, store, journal, app.cacheDir).run(recording, items) }
                 else FetchOutcome(emptyList(), emptyList(), emptyList())
-                val request = local.assistantRequests.firstOrNull { it.recordingName == recording.name }
                 if (outcome.fetched.isNotEmpty() || outcome.rejected.isNotEmpty()) {
                     wrote = wrote || outcome.fetched.isNotEmpty()
                     var closed = false
@@ -1533,7 +1577,8 @@ class AppModel(
 
     val treatmentForm = TreatmentForm(scope,
         savePrompt = { prompt -> update { it.copy(synthesisPrompt = prompt) }.await().getOrThrow() },
-        saveGlossary = { glossary -> update { it.copy(glossary = glossary) }.await().getOrThrow() })
+        saveGlossary = { glossary -> update { it.copy(glossary = glossary) }.await().getOrThrow() },
+        saveProfiles = { profiles -> update { it.copy(synthesisProfiles = profiles, lastProfile = it.lastProfile?.takeIf { last -> profiles.any { p -> p.name == last } }) }.await().getOrThrow() })
 
     /** Adresse du fichier dans le dossier du téléphone, null s'il est absent ou inaccessible. Lit le dossier : à appeler hors du fil principal. */
     suspend fun phoneUri(fileName: String): Uri? {
@@ -1821,6 +1866,7 @@ class AppModel(
             noticeAction = live.noticeAction,
             lastGoogleDenial = live.lastGoogleDenial,
             help = live.help,
+            profileChoice = live.profileChoice,
             settingsRequest = live.settingsRequest,
         )
     }
