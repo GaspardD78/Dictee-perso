@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** L'application reconnaît le rôle d'une caractéristique quand son UUID contient l'un des repères du rôle : le boîtier testé montre les repères B0B, et elle accepte aussi les autres. */
 private enum class Role(val tokens: List<String>) {
@@ -59,6 +60,13 @@ class BleLink private constructor(
     private val disconnected = CompletableDeferred<Unit>()
     private val gattClosed = AtomicBoolean(false)
 
+    /**
+     * Rappels de MTU reçus. Le boîtier lance son propre échange de MTU en plus du nôtre : si la découverte des services démarre avant
+     * qu'il soit fini, elle reste bloquée et le boîtier raccroche au bout de 5 secondes (statut 19). On attend donc les deux rappels.
+     */
+    private val mtuCallbacks = AtomicInteger(0)
+    private val bothMtu = CompletableDeferred<Unit>()
+
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) {
@@ -75,6 +83,7 @@ class BleLink private constructor(
         }
 
         override fun onMtuChanged(g: BluetoothGatt, mtu: Int, status: Int) {
+            if (mtuCallbacks.incrementAndGet() >= 2) bothMtu.complete(Unit)
             val used = ops.complete(GattOpKind.MTU, status)
             journal("MTU $mtu (statut $status)" + if (used) "" else ", rappel ignoré : aucune demande de MTU en cours")
         }
@@ -145,6 +154,11 @@ class BleLink private constructor(
 
         runCatching { gattOp("demande de MTU", GattOpKind.MTU) { g.requestMtu(247) } }
             .onFailure { journal("MTU non négocié : ${it.message}") }
+        if (mtuCallbacks.get() < 2) {
+            val got = withTimeoutOrNull(BOX_MTU_WAIT_MS) { bothMtu.await() } != null
+            if (disconnected.isCompleted) throw LinkDroppedException("liaison Bluetooth coupée pendant : attente du MTU du boîtier")
+            if (!got) journal("pas de second MTU en ${BOX_MTU_WAIT_MS} ms, découverte des services quand même")
+        }
         val discovered = gattOp("découverte des services", GattOpKind.SERVICES, 10_000) { g.discoverServices() }
         if (discovered != BluetoothGatt.GATT_SUCCESS) throw SessionException("découverte des services refusée ($discovered)")
         if (g.services.isEmpty()) {
@@ -233,6 +247,7 @@ class BleLink private constructor(
         private const val DISCONNECT_WAIT_MS = 2_000L
         private const val OPEN_ATTEMPTS = 3
         private const val RETRY_DELAY_MS = 1_000L
+        private const val BOX_MTU_WAIT_MS = 1_500L
         private val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
         /**
@@ -243,17 +258,24 @@ class BleLink private constructor(
         suspend fun connect(context: Context, address: String, journal: (String) -> Unit, onClosed: () -> Unit = {}): BleLink {
             var attempt = 1
             while (true) {
-                // La coupure d'un essai qui va être refait ne doit pas marquer comme coupée la liaison de l'essai suivant.
-                var willRetry = false
-                val link = BleLink(journal) { if (!willRetry) onClosed() }
+                // Pendant l'ouverture, la coupure n'est pas transmise à l'appelant : le rappel Android de coupure arrive sur un autre fil,
+                // avant que l'on sache si l'essai sera refait. Elle n'est signalée qu'une fois l'issue connue.
+                val opening = AtomicBoolean(true)
+                val link = BleLink(journal) { if (!opening.get()) onClosed() }
                 try {
                     link.open(context, address)
+                    opening.set(false)
+                    // Coupure survenue à la toute fin de l'ouverture, pendant qu'elle était retenue : la signaler maintenant.
+                    if (link.disconnected.isCompleted) onClosed()
                     return link
                 } catch (e: Exception) {
-                    willRetry = e is LinkDroppedException && attempt < OPEN_ATTEMPTS
                     link.close()
-                    if (e !is LinkDroppedException) throw e
-                    if (!willRetry) throw SessionException(e.message ?: "liaison Bluetooth coupée")
+                    val retry = e is LinkDroppedException && attempt < OPEN_ATTEMPTS
+                    if (!retry) {
+                        onClosed()
+                        if (e is LinkDroppedException) throw SessionException(e.message ?: "liaison Bluetooth coupée")
+                        throw e
+                    }
                     journal("${e.message}, nouvelle tentative ${attempt + 1}/$OPEN_ATTEMPTS")
                     attempt++
                     delay(RETRY_DELAY_MS)
