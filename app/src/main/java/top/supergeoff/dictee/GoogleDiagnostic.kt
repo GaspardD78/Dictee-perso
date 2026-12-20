@@ -37,7 +37,7 @@ object GoogleDiagnostic {
         "Google n'a pas accordé l'accès à Drive demandé (${scopeLabel(scope)}). Vérifie que la portée est déclarée dans l'écran de consentement.",
     )
 
-    /** `drive.file` ou `drive.readonly`, la fin de l'adresse de la portée. */
+    /** `drive.file` ou `drive`, la fin de l'adresse de la portée. */
     fun scopeLabel(scope: String): String = scope.substringAfterLast('/')
 
     fun journalLine(denied: GoogleDenied, scopeLabel: String): String {

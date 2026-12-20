@@ -40,12 +40,13 @@ interface Http {
     fun call(request: HttpRequest): HttpResponse
 }
 
-class DriveException(val code: Int, message: String) : Exception(message)
+/** [reason] est la raison donnée par Drive dans `error.errors[0].reason` (par exemple `appNotAuthorizedToFile`), s'il y en a une. */
+class DriveException(val code: Int, message: String, val reason: String? = null) : Exception(message)
 
 data class DriveFolder(val id: String, val name: String)
 
 /**
- * Appels à l'API REST Drive v3 avec le droit `drive.file` (docs/specification.md, section « Envoi vers Google Drive »).
+ * Appels à l'API REST Drive v3 avec le droit `drive.file`, ou le droit complet `drive` quand la source de jetons le donne (docs/specification.md, section « Envoi vers Google Drive »).
  * Chaque appel demande son jeton à [tokens]. Sur une réponse 401, le jeton est invalidé puis l'appel refait une seule fois.
  */
 class DriveClient(private val http: Http, private val tokens: TokenSource) {
@@ -201,7 +202,8 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
     private fun ok(r: HttpResponse): String {
         if (r.code in 200..299) return r.body
         val message = runCatching { JSONObject(r.body).getJSONObject("error").getString("message") }.getOrDefault(r.body.take(200))
-        throw DriveException(r.code, "Drive a répondu ${r.code} : $message")
+        val reason = runCatching { JSONObject(r.body).getJSONObject("error").getJSONArray("errors").getJSONObject(0).getString("reason") }.getOrNull()
+        throw DriveException(r.code, "Drive a répondu ${r.code} : $message", reason)
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -215,8 +217,11 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         const val FOLDER_MIME = "application/vnd.google-apps.folder"
         const val SCOPE = "https://www.googleapis.com/auth/drive.file"
 
-        /** Droit de lecture demandé au premier usage d'un assistant : il permet de voir les fichiers qu'un assistant dépose dans le dossier choisi. */
-        const val SCOPE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
+        /**
+         * Droit complet, demandé en autorisation incrémentale là où l'app lit ou modifie un fichier qu'elle n'a pas créé : lire les VTT et MD
+         * qu'un assistant dépose dans le dossier choisi, et renvoyer un de ces fichiers retouché sur le téléphone. `drive.file` ne le permet pas.
+         */
+        const val SCOPE_FULL = "https://www.googleapis.com/auth/drive"
         private const val API = "https://www.googleapis.com/drive/v3"
         private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
 
@@ -224,9 +229,9 @@ class DriveClient(private val http: Http, private val tokens: TokenSource) {
         fun authorizationRequest(): AuthorizationRequest =
             AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE))).build()
 
-        /** Demande incrémentale du droit de lecture : l'accord `drive.file` déjà donné est conservé, l'écran de Google ne présente que le nouveau droit. */
-        fun readonlyAuthorizationRequest(): AuthorizationRequest =
-            AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE_READONLY))).build()
+        /** Demande incrémentale du droit complet : l'accord `drive.file` déjà donné est conservé, l'écran de Google ne présente que le nouveau droit. */
+        fun fullAuthorizationRequest(): AuthorizationRequest =
+            AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(SCOPE_FULL))).build()
 
         /** Demande qui ouvre le sélecteur Drive de Google pour choisir un dossier, avec le même droit `drive.file`. */
         fun folderPickerRequest(): AuthorizationRequest =

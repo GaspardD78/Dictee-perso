@@ -12,7 +12,7 @@ L'application réunit les enregistrements du boîtier, du téléphone et de Driv
 
 ## État
 
-La version actuelle est la 0.15.1. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
+La version actuelle est la 0.16.1. La récupération par Bluetooth, le stockage dans un dossier du téléphone, l'envoi vers Google Drive, l'écoute, le journal, le traitement par Claude ou Gemini (transcription, synthèse, noms des locuteurs) et la suppression unifiée sont disponibles. La recette sur appareil de cette version reste à faire. [docs/specification.md](docs/specification.md) décrit la version livrée.
 
 ## Matériel
 
@@ -22,7 +22,7 @@ L'application est testée avec un MECHEN V05. Elle demande Android 12 (API 31) o
 
 L'application n'a pas de serveur à elle. Les fichiers restent sur le téléphone et dans le Google Drive de l'utilisateur. L'envoi vers Drive utilise le droit `drive.file`, qui limite l'application aux fichiers et aux dossiers qu'elle a créés ou que l'utilisateur a ouverts avec elle.
 
-Les actions « Traiter avec… » et « Vérifier maintenant » demandent en plus, une seule fois et au premier usage, le droit `drive.readonly`. Avec ce droit, l'application pourrait lire tout le Drive, mais elle ne lit que le dossier choisi. Le traitement par assistant ne passe pas par un serveur de l'application : le MP3 est lu dans Drive par Anthropic (Claude) ou par Google (Gemini), selon l'assistant choisi. Le message et l'adresse ouverte restent dans le presse-papiers (marqué sensible) et dans l'historique de Chrome ; le journal de l'application ne garde que le nom de l'assistant et du fichier.
+Les actions « Traiter avec… » et « Vérifier maintenant » demandent en plus, une seule fois et au premier usage, le droit complet `drive`. Il sert à lire les fichiers qu'un assistant dépose dans le dossier choisi, et à renvoyer un de ces fichiers retouché sur le téléphone (renommage des locuteurs) : `drive.file` ne permet de modifier que les fichiers créés par l'application. Avec ce droit, l'application pourrait lire et modifier tout le Drive, mais elle ne touche qu'au dossier choisi. Un utilisateur qui avait déjà accordé `drive.readonly` doit accorder `drive` : l'écran Google s'ouvre au prochain « Traiter avec… », « Vérifier maintenant » ou envoi d'un fichier d'assistant retouché. Le traitement par assistant ne passe pas par un serveur de l'application : le MP3 est lu dans Drive par Anthropic (Claude) ou par Google (Gemini), selon l'assistant choisi. Le message et l'adresse ouverte restent dans le presse-papiers (marqué sensible) et dans l'historique de Chrome ; le journal de l'application ne garde que le nom de l'assistant et du fichier.
 
 ## Installer
 
@@ -61,15 +61,17 @@ L'envoi vers Drive demande un identifiant OAuth que la personne qui compile l'ap
 
 Si l'envoi vers Drive affiche une erreur d'autorisation, ouvrir Réglages > Stockage et Google Drive > Diagnostic Google : l'écran donne le nom de paquet et l'empreinte SHA-1 de l'APK installé, ainsi que le dernier refus. Ces deux valeurs doivent être celles de l'identifiant OAuth Android. Le journal (filtre Drive) détaille le code d'erreur.
 
-Le traitement par assistant demande le droit `drive.readonly`, un droit restreint, sans pour autant imposer de vérification pour un usage personnel. La marche à suivre :
+Le traitement par assistant demande le droit `drive`, un droit restreint, sans pour autant imposer de vérification pour un usage personnel. La marche à suivre :
 
-1. Dans l'écran de consentement, ajouter la portée `https://www.googleapis.com/auth/drive.readonly`.
+1. Dans Google Cloud, **Écran de consentement > Accès aux données** (Data Access), ajouter la portée `https://www.googleapis.com/auth/drive` (« Voir, modifier, créer et supprimer tous vos fichiers Google Drive »). Elle remplace `drive.readonly`, qui n'est plus demandée.
 2. Publier l'écran en « In production » (« Publish app »), sans soumettre de vérification : Google l'admet pour un usage personnel, moins de 100 utilisateurs.
 3. Au premier usage d'un bouton « Traiter avec… », Google affiche l'écran « Google n'a pas validé cette appli ». Choisir « Paramètres avancés », puis « Accéder à Dictée (non sécurisé) », puis accorder le droit.
 
 Sans cette publication, l'écran reste en « Testing » et l'autorisation expire au bout de sept jours.
 
-Tant que l'écran de consentement est en état « Testing », le compte Google utilisé doit être ajouté comme utilisateur test, et les autorisations expirent au bout de sept jours. Publier l'écran de consentement « In production » supprime ces deux limites. Le droit `drive.file` n'est pas un droit sensible, donc il n'exige aucune vérification ; `drive.readonly` en exige une pour une diffusion large, d'où l'écran « appli non vérifiée » à passer en usage personnel. L'affichage d'un nom et d'un logo demande en revanche une vérification de la marque.
+Sans le droit `drive` dans l'écran de consentement, ou tant qu'il n'est pas accordé, l'envoi d'un VTT ou d'un MD créé par un assistant échoue avec « Drive a répondu 403 : The user has not granted the app … write access to the file … ». L'enregistrement affiche alors « Accès Drive à accorder » avec le bouton « Accorder l'accès Drive et relancer » ; l'application ne retente pas d'elle-même.
+
+Tant que l'écran de consentement est en état « Testing », le compte Google utilisé doit être ajouté comme utilisateur test, et les autorisations expirent au bout de sept jours. Publier l'écran de consentement « In production » supprime ces deux limites. Le droit `drive.file` n'est pas un droit sensible, donc il n'exige aucune vérification ; `drive` (comme `drive.readonly`) en exige une pour une diffusion large, d'où l'écran « appli non vérifiée » à passer en usage personnel. L'affichage d'un nom et d'un logo demande en revanche une vérification de la marque.
 
 Pour l'APK debug, l'empreinte se lit avec `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android`. Si la clé de signature change, l'empreinte doit être mise à jour dans Google Cloud.
 
