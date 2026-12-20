@@ -4,7 +4,7 @@ Statut : **option, non activée par défaut.** Aucun modèle par défaut ne filt
 
 ## Ce que fait le modèle Claude aujourd'hui
 
-Le modèle « complet » et le modèle « plusieurs fichiers » de Claude demandent à `faster-whisper` : modèle `medium`, `int8`, détection de langue, `vad_filter=True`. Rien d'autre n'est imposé : `condition_on_previous_text`, `vad_parameters` et la température restent aux valeurs par défaut de la version installée.
+Le modèle « complet » et le modèle « plusieurs fichiers » de Claude demandent à `faster-whisper` : modèle `medium`, `int8`, détection de langue, `vad_filter=True`. Ils donnent aussi la commande d'installation `pip install "faster-whisper==1.2.1" "av<19"` (PyAV 19 est incompatible avec faster-whisper 1.2.1) et un repli de décodage ffmpeg sans filtre (`-f f32le -ac 1 -ar 16000`) si `decode_audio` échoue : ce repli n'est pas le prétraitement décrit plus bas. Rien d'autre n'est imposé : `condition_on_previous_text`, `vad_parameters` et la température restent aux valeurs par défaut de la version installée.
 
 Valeurs par défaut relevées dans le code de faster-whisper 1.2.1 (`faster_whisper/vad.py`, `VadOptions`, et `transcribe.py`) :
 

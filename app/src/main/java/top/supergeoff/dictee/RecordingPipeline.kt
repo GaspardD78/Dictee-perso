@@ -6,7 +6,7 @@ enum class PipelineStatus { DONE, RUNNING, WAITING, TODO, ERROR }
 data class PipelineStep(val stage: PipelineStage, val status: PipelineStatus, val label: String, val reason: String? = null)
 data class PipelineReason(val stage: PipelineStage, val text: String)
 enum class PipelineAction {
-    RETRY_RECOVERY, RECOVER, RETRY_SEND, SEND,
+    RETRY_RECOVERY, RECOVER, RETRY_SEND, SEND, GRANT_ACCESS,
     TREAT_DEFAULT, TREAT_OTHER, CHECK_NOW, CANCEL_ASSISTANT_WAIT,
 }
 data class PipelineButton(val action: PipelineAction, val label: String, val enabled: Boolean = true, val secondary: Boolean = false)
@@ -75,6 +75,7 @@ object RecordingPipeline {
         }
         val drive = when {
             input.busy.sending == r.name -> step(PipelineStage.DRIVE, PipelineStatus.RUNNING, "Envoi")
+            DriveAccess.isPending(errors) -> step(PipelineStage.DRIVE, PipelineStatus.ERROR, DriveAccess.STATUS, DriveAccess.REASON_TEXT)
             errors[Step.SEND] != null -> step(PipelineStage.DRIVE, PipelineStatus.ERROR, "Erreur", errors[Step.SEND])
             input.local.driveEnabled && input.drive != null && destination != null && DriveSync.isComplete(r, input.local.driveSendChoice, destination, input.drive.entries, input.documentHashes, input.local.driveReceipts) ->
                 step(PipelineStage.DRIVE, PipelineStatus.DONE, "Sur Drive")
@@ -88,6 +89,7 @@ object RecordingPipeline {
             input.busy.recovering == r.name -> null
             errors[Step.RECOVER] != null -> button(PipelineAction.RETRY_RECOVERY, "Réessayer", input.connected)
             !hasMp3 && r.onBox -> button(PipelineAction.RECOVER, "Récupérer", input.connected)
+            DriveAccess.isPending(errors) && input.local.driveEnabled -> button(PipelineAction.GRANT_ACCESS, "Accorder l'accès Drive et relancer")
             !hasMp3 && input.local.driveEnabled && toSend -> button(PipelineAction.SEND, "Envoyer sur Drive")
             !hasMp3 -> null
             errors[Step.SEND] != null && input.local.driveEnabled -> button(PipelineAction.RETRY_SEND, "Réessayer l'envoi")

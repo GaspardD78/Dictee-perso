@@ -960,7 +960,7 @@ class AppModel(
             return
         }
         // L'accord de lecture Drive passe avant tout : sans lui, rien ne se récupère et rien ne s'envoie pour rien.
-        if (!authorizeReadonlyOrAsk { scope.launch { treatNext(treatment) } }) return
+        if (!authorizeFullOrAsk { scope.launch { treatNext(treatment) } }) return
         when (step) {
             FlowStep.RECOVER -> recover(stepNames, stepHook(treatment, step))
             FlowStep.UPLOAD_MP3 -> sendWithoutDialog(stepNames, DriveSendChoice.MP3_ONLY, stepHook(treatment, step))
@@ -1093,7 +1093,7 @@ class AppModel(
     private suspend fun listFolderReadonly(local: LocalState): List<DriveFile>? {
         val folderId = local.chosenFolderId ?: return null
         val account = local.driveAccount?.takeIf { it.isNotBlank() } ?: return null
-        val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, readonly = true))
+        val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, full = true))
         return attempt { withContext(Dispatchers.IO) { client.listEntries(folderId) } }.getOrElse { e ->
             journal.error(Source.DRIVE, "lecture du dossier Drive (assistant) : ${reasonOf(e)}")
             null
@@ -1108,7 +1108,7 @@ class AppModel(
     }
 
     /**
-     * Copie sur le téléphone les VTT et MD déposés dans le dossier Drive choisi, lus avec le droit `drive.readonly`.
+     * Copie sur le téléphone les VTT et MD déposés dans le dossier Drive choisi, lus avec le droit complet `drive`.
      * [only] nul : les enregistrements éligibles du rafraîchissement, sans jamais ouvrir d'écran d'accord (le droit doit déjà être donné).
      * [manual] : l'accord est demandé au premier usage et le résultat est annoncé.
      */
@@ -1128,11 +1128,11 @@ class AppModel(
             else AssistantFetch.eligibleForRefresh(r, local) && (FileKind.VTT !in r.phoneFiles || FileKind.MD !in r.phoneFiles)
         }
         if (candidates.isEmpty()) return
-        if (manual) { if (!authorizeReadonlyOrAsk { checkAssistantFiles(only!!) }) return }
-        else if (attempt { auth.authorizeReadonly() }.getOrNull() !is AuthState.Granted) return
+        if (manual) { if (!authorizeFullOrAsk { checkAssistantFiles(only!!) }) return }
+        else if (attempt { auth.authorizeFull() }.getOrNull() !is AuthState.Granted) return
         assistantFetchMutex.withLock {
             if (liveFlow.value.deleting) { if (manual) say("Suppression en cours, vérification annulée."); return }
-            val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, readonly = true))
+            val client = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens(account, full = true))
             val remote = attempt { withContext(Dispatchers.IO) { client.listEntries(folderId) } }.getOrElse { e ->
                 journal.error(Source.DRIVE, "lecture du dossier Drive (assistant) : ${reasonOf(e)}")
                 if (manual) say(if (e is DriveException && e.code == 401) DriveClient.RENEW_MESSAGE else reasonOf(e))
@@ -1178,19 +1178,20 @@ class AppModel(
     }
 
     /**
-     * Accord de lecture Drive (`drive.readonly`), demandé en autorisation incrémentale. Vrai s'il est donné ; sinon l'écran d'accord est
-     * émis et [resume] reprendra l'action, ou l'erreur est notée.
+     * Droit complet sur Drive (`drive`), demandé en autorisation incrémentale. Vrai s'il est donné ; sinon un message clair précède l'écran d'accord,
+     * qui est émis, et [resume] reprendra l'action ; ou l'erreur est notée.
      */
-    private suspend fun authorizeReadonlyOrAsk(resume: () -> Unit): Boolean {
-        val state = attempt { auth.authorizeReadonly() }.getOrElse { e ->
-            failAuthorization(e, DriveClient.SCOPE_READONLY)
+    private suspend fun authorizeFullOrAsk(resume: () -> Unit): Boolean {
+        val state = attempt { auth.authorizeFull() }.getOrElse { e ->
+            failAuthorization(e, DriveClient.SCOPE_FULL)
             return false
         }
         return when (state) {
             is AuthState.Granted -> true
             is AuthState.NeedsUser -> {
-                pendingScope = DriveClient.SCOPE_READONLY
+                pendingScope = DriveClient.SCOPE_FULL
                 afterGoogle = resume
+                say(DriveAccess.ASK_MESSAGE)
                 ask(UiRequest.GoogleConsent(state.intent))
                 false
             }
@@ -1260,8 +1261,26 @@ class AppModel(
                 val safeRecordings = DriveSync.confirmedSendable(current.recordings, current.drive, captured,
                     current.documentHashes, request, request.choice, displayedNames)
                 if (safeRecordings.isEmpty()) return@withTransferLock
+                // Le droit complet n'est demandé que pour écrire un fichier d'assistant que `drive.file` ne laisse pas modifier ; s'il est déjà donné, il sert à l'envoi.
+                val fullState = attempt { auth.authorizeFull() }
+                val full = fullState.getOrNull() is AuthState.Granted
+                val destination = captured.chosenFolderId?.let { DriveDestination(account, it) }
+                if (!full && destination != null && DriveSync.needsFullAccess(safeRecordings, request.choice, destination,
+                        current.drive?.entries.orEmpty(), current.documentHashes, captured)) {
+                    val resume = { hook?.resume?.invoke() ?: send(request.names) }
+                    when (val asked = fullState.getOrNull()) {
+                        is AuthState.NeedsUser -> {
+                            pendingScope = DriveClient.SCOPE_FULL
+                            afterGoogle = resume
+                            say(DriveAccess.ASK_MESSAGE)
+                            ask(UiRequest.GoogleConsent(asked.intent))
+                        }
+                        else -> failAuthorization(fullState.exceptionOrNull() ?: DriveException(401, DriveClient.RENEW_MESSAGE), DriveClient.SCOPE_FULL)
+                    }
+                    return@withTransferLock
+                }
                 startWork()
-                withContext(Dispatchers.IO) { sendRecordings(uri, safeRecordings, request, captured, account) }
+                withContext(Dispatchers.IO) { sendRecordings(uri, safeRecordings, request, captured, account, full) }
                 readDrive()
             }
         } finally {
@@ -1272,8 +1291,8 @@ class AppModel(
     }
 
     /** Le compte, le dossier et les enregistrements proviennent de la confirmation. */
-    private suspend fun sendRecordings(uri: Uri, recordings: List<Recording>, request: DriveSendRequest, captured: LocalState, account: String) {
-        val drive = driveClientForCapturedAccount(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), account, auth::tokens)
+    private suspend fun sendRecordings(uri: Uri, recordings: List<Recording>, request: DriveSendRequest, captured: LocalState, account: String, full: Boolean) {
+        val drive = driveClientForCapturedAccount(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), account) { auth.tokens(it, full = full) }
         val folder = try {
             val (folder, resolved) = resolveFolder(captured, drive)
             if (captured.chosenFolderId == null && update {
@@ -1291,9 +1310,13 @@ class AppModel(
                 if (result is SendResult.Sent && result.receipt != null) {
                     localRepository.updateDurably { it.withDriveReceipt(result.receipt) }
                 }
+                // Le refus ne change pas le fichier : la preuve retirée avant la mise à jour est remise, pour ne pas le croire absent.
+                if (result is SendResult.AccessDenied && result.restore != null) {
+                    localRepository.updateDurably { it.withDriveReceipt(result.restore) }
+                }
             }, explicitSelection = request.names != null, beforeUpdate = { destination, fileName ->
                 localRepository.updateDurably { it.withoutDriveReceipt(destination, fileName) }
-            })
+            }, mergeListing = { visible -> AssistantFetch.withFetchedEntries(visible, captured, DriveDestination(account, folder.id)) })
         update { applySendOutcome(it, outcome) }
         if (outcome is SendOutcome.Stopped) say(outcome.reason)
     }
@@ -1313,6 +1336,19 @@ class AppModel(
                 step == Step.RECOVER -> recover(listOf(name))
                 step == Step.SEND -> send(listOf(name))
             }
+        }
+    }
+
+    /**
+     * « Accorder l'accès Drive et relancer » : demande le droit complet (écran de Google au besoin), retire l'état « Accès Drive à accorder »
+     * de l'enregistrement, puis rouvre la fenêtre d'envoi pour lui seul. Sans cette action, un refus n'est jamais retenté.
+     */
+    fun grantDriveAccess(name: String) {
+        scope.launch {
+            localRepository.awaitInitialized()
+            if (!authorizeFullOrAsk { grantDriveAccess(name) }) return@launch
+            if (update { it.withoutError(name, Step.SEND) }.await().isFailure) return@launch
+            send(listOf(name))
         }
     }
 

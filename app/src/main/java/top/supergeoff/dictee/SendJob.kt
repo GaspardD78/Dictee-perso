@@ -13,6 +13,12 @@ sealed class SendResult {
     /** Fichier déjà présent dans le dossier Drive : il n'a pas été envoyé. */
     data class AlreadyThere(override val name: String, override val fileName: String) : SendResult()
 
+    /**
+     * Drive a refusé l'accès à ce fichier, créé par un assistant : refus définitif, sans nouvel essai ni création d'un homonyme.
+     * [restore] est la preuve d'envoi que l'envoi avait retirée avant la mise à jour : elle est remise telle qu'elle était.
+     */
+    data class AccessDenied(override val name: String, override val fileName: String, val restore: DriveReceipt? = null) : SendResult()
+
     /** Envoi du fichier échoué, avec la raison affichée sur la ligne de l'enregistrement. */
     data class Failed(override val name: String, override val fileName: String, val reason: String) : SendResult()
 }
@@ -50,10 +56,11 @@ class SendJob(
         onResult: suspend (SendResult) -> Unit,
         explicitSelection: Boolean = false,
         beforeUpdate: suspend (DriveDestination, String) -> Unit = { _, _ -> error("Invalidation du reçu indisponible") },
+        mergeListing: (List<DriveFile>) -> List<DriveFile> = { it },
     ): SendOutcome {
         require(destination.account.isNotBlank() && destination.folderId == folder.id)
         val listing = try {
-            drive.listEntries(folder.id)
+            mergeListing(drive.listEntries(folder.id))
         } catch (e: Exception) {
             return stop(if (needsRenewal(e)) DriveClient.RENEW_MESSAGE else "Dossier Drive inaccessible : ${reasonOf(e)}", emptyList())
         }
@@ -104,7 +111,8 @@ class SendJob(
                             send(folder, destination, item, entry.snapshot, existing, index, total, onProgress)
                         } catch (e: Exception) {
                             if (needsRenewal(e)) return stop(DriveClient.RENEW_MESSAGE, results)
-                            failed(item, reasonOf(e), (e as? PhoneStoreException)?.journalText)
+                            if (DriveAccess.isFileDenied(e)) denied(item, destination, receipts)
+                            else failed(item, reasonOf(e), (e as? PhoneStoreException)?.journalText)
                         }
                     }
                 }
@@ -155,6 +163,13 @@ class SendJob(
     private fun failed(item: Item, reason: String, logged: String? = null): SendResult.Failed {
         log.error(Source.DRIVE, "${item.file.fileName} : ${logged ?: reason}")
         return SendResult.Failed(item.name, item.file.fileName, reason)
+    }
+
+    /** Une seule ligne au journal : le refus ne change pas en renvoyant, l'app ne le retente pas d'elle-même. */
+    private fun denied(item: Item, destination: DriveDestination, receipts: List<DriveReceipt>): SendResult.AccessDenied {
+        log.error(Source.DRIVE, DriveAccess.journalLine(item.file.fileName))
+        val restore = receipts.firstOrNull { it.destination == destination && it.fileName == item.file.fileName }
+        return SendResult.AccessDenied(item.name, item.file.fileName, restore)
     }
 
     private fun stop(reason: String, results: List<SendResult>): SendOutcome.Stopped {
@@ -209,9 +224,11 @@ private fun LocalState.withChosenFolder(folder: DriveFolder, origin: FolderOrigi
 internal fun applySendOutcome(state: LocalState, outcome: SendOutcome): LocalState {
     var updated = state
     val failures = outcome.results.filterIsInstance<SendResult.Failed>()
+    val refused = outcome.results.filterIsInstance<SendResult.AccessDenied>()
     for (failure in failures) updated = updated.withError(failure.name, Step.SEND, failure.reason)
+    for (denial in refused) if (denial.name !in failures.map { it.name }) updated = updated.withError(denial.name, Step.SEND, DriveAccess.STATUS)
     if (outcome is SendOutcome.Done) {
-        val failedNames = failures.mapTo(mutableSetOf()) { it.name }
+        val failedNames = (failures + refused).mapTo(mutableSetOf()) { it.name }
         for (name in outcome.results.map { it.name }.toSet() - failedNames) {
             updated = updated.withoutError(name, Step.SEND)
         }

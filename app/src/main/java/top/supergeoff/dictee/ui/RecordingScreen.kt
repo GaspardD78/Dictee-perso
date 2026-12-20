@@ -148,6 +148,7 @@ fun RecordingScreen(ui: UiState, name: String, model: AppModel, onBack: () -> Un
                 when (action) {
                     PipelineAction.RECOVER, PipelineAction.RETRY_RECOVERY -> model.recover(listOf(name))
                     PipelineAction.SEND, PipelineAction.RETRY_SEND -> model.send(listOf(name))
+                    PipelineAction.GRANT_ACCESS -> model.grantDriveAccess(name)
                     PipelineAction.TREAT_DEFAULT -> model.treat(listOf(name))
                     PipelineAction.TREAT_OTHER -> model.treat(listOf(name), ui.local.defaultAssistant.other)
                     PipelineAction.CHECK_NOW -> model.checkAssistantFiles(name)

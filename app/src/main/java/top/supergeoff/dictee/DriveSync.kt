@@ -108,6 +108,22 @@ object DriveSync {
         }
     }
 
+    /**
+     * Vrai si l'envoi doit écrire un VTT ou un MD que l'app n'a pas créé (récupéré chez un assistant) et que `drive.file` ne lui laisse pas modifier :
+     * la mise à jour d'un tel fichier, ou la relance d'un enregistrement dont Drive a refusé l'accès. Le droit complet `drive` est alors demandé.
+     */
+    fun needsFullAccess(
+        recordings: List<Recording>, choice: DriveSendChoice, destination: DriveDestination,
+        remote: List<DriveFile>, hashes: Map<String, String>, local: LocalState,
+    ): Boolean = recordings.any { recording ->
+        recording.phoneFiles.any { (kind, file) ->
+            kind != FileKind.MP3 && kind in requiredKinds(choice) &&
+                local.fetchedDocuments.any { it.fileName == file.fileName } &&
+                (DriveAccess.isPending(local.errors[recording.name]) ||
+                    action(file.fileName, kind, hashes[file.fileName], destination, remote, local.driveReceipts) == DriveWriteAction.UPDATE)
+        }
+    }
+
     fun requiredKinds(choice: DriveSendChoice): Set<FileKind> = when (choice) {
         DriveSendChoice.ALL_FILES -> FileKind.entries.toSet()
         DriveSendChoice.DOCUMENTS_ONLY -> setOf(FileKind.VTT, FileKind.MD)

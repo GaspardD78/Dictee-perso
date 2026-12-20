@@ -124,7 +124,8 @@ object Recordings {
 
     fun toSendCurrent(list: List<Recording>, drive: DriveListing?, local: LocalState, hashes: Map<String, String>): List<Recording> {
         val destination = local.driveAccount?.let { account -> local.chosenFolderId?.let { DriveDestination(account, it) } }
-        return sendable(list, local.errors).filter { recording ->
+        // Un enregistrement dont Drive a refusé l'accès n'est pas renvoyé par l'envoi groupé : seule l'action de la fiche ou un envoi explicite le relance.
+        return sendable(list, local.errors).filter { !DriveAccess.isPending(local.errors[it.name]) }.filter { recording ->
             recording.phoneFiles.any { (kind, file) ->
                 kind in DriveSync.requiredKinds(local.driveSendChoice) &&
                     (drive == null || destination == null || DriveSync.action(file.fileName, kind, hashes[file.fileName], destination, drive.entries, local.driveReceipts) in
