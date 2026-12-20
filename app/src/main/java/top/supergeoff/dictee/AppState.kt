@@ -769,7 +769,7 @@ class AppModel(
     }
 
     private fun unifiedDeletionOrchestrator(plan: UnifiedDeletionPlan) = UnifiedDeletionOrchestrator(
-        trashDrive = { file -> withContext(Dispatchers.IO) { driveClient().trash(file.id) } },
+        trashDrive = { file -> trashOnDrive(file.id) },
         deletePhone = { phoneNames ->
             val folder = plan.folderUri ?: throw PhoneStoreException(PHONE_FOLDER_LOST)
             val recordings = buildUi(localFlow, phoneFlow.value, driveFlow.value, box.status.value, liveFlow.value)
@@ -1821,6 +1821,27 @@ class AppModel(
     private fun LocalState.withFoldersOf(other: LocalState) = copy(knownFolders = other.knownFolders, chosenFolderId = other.chosenFolderId)
 
     private fun driveClient() = DriveClient(LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) }), auth.tokens())
+
+    /**
+     * Met un fichier Drive à la corbeille. Les VTT et MD déposés par un assistant ne sont pas créés par l'app : avec `drive.file`, Drive
+     * refuse (403). On essaie donc d'abord avec le droit complet `drive`, s'il est déjà accordé ; sinon (jeton à demander, 401) avec
+     * `drive.file`. Un refus « fichier créé par un assistant » est remplacé par un message qui dit quoi faire.
+     */
+    private suspend fun trashOnDrive(fileId: String) = withContext(Dispatchers.IO) {
+        val account = localRepository.awaitInitialized().driveAccount?.takeIf { it.isNotBlank() }
+        val http = LoggingHttp(UrlHttp(), { journal.add(Source.DRIVE, it) })
+        try {
+            try {
+                DriveClient(http, auth.tokens(account, full = true)).trash(fileId)
+            } catch (e: DriveException) {
+                if (e.code != 401) throw e
+                DriveClient(http, auth.tokens(account)).trash(fileId)
+            }
+        } catch (e: Exception) {
+            if (DriveAccess.isFileDenied(e)) throw DriveException(403, DriveAccess.DELETE_MESSAGE, DriveAccess.REASON)
+            throw e
+        }
+    }
 
     /** Un indicateur inconnu donne une ligne BLE par nom et par lancement de l'app : la liste est fusionnée à chaque changement. */
     private fun noteUnknownFlag(name: String, flag: Int) {
