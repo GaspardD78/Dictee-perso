@@ -195,8 +195,29 @@ class AssistantTemplatesTest {
     @Test fun noDefaultTemplateFiltersOrDenoisesTheAudio() {
         val all = claudeTranscriptionTemplates + listOf(DEFAULT_CLAUDE_SUMMARY_TEMPLATE, DEFAULT_GEMINI_TEMPLATE,
             DEFAULT_GEMINI_SUMMARY_TEMPLATE, DEFAULT_GEMINI_BATCH_TEMPLATE)
-        for (t in all) for (word in listOf("ffmpeg", "highpass", "dynaudnorm", "afftdn", "arnndn", "RNNoise", "DeepFilterNet")) {
+        for (t in all) for (word in listOf("highpass", "dynaudnorm", "afftdn", "arnndn", "RNNoise", "DeepFilterNet", "-af ")) {
             assertFalse("$word ne doit pas figurer dans un modèle par défaut", t.contains(word))
+        }
+        // ffmpeg n'apparaît que dans le repli de décodage des modèles de transcription de Claude, sans filtre.
+        for (t in all - claudeTranscriptionTemplates.toSet()) assertFalse("ffmpeg hors du repli", t.contains("ffmpeg"))
+    }
+
+    @Test fun claudeTranscriptionTemplatesPinPyAvBelow19WithTheReason() {
+        for (t in claudeTranscriptionTemplates) {
+            assertTrue(t.contains("pip install \"faster-whisper==1.2.1\" \"av<19\""))
+            assertTrue(t.contains("PyAV 19 a retiré le paramètre metadata_errors"))
+            assertTrue(t.contains("faster-whisper 1.2.1"))
+        }
+    }
+
+    @Test fun claudeTranscriptionTemplatesFallBackToPlainFfmpegDecoding() {
+        for (t in claudeTranscriptionTemplates) {
+            assertTrue(t.contains("Si decode_audio échoue malgré tout"))
+            assertTrue(t.contains("-f f32le -ac 1 -ar 16000"))
+            assertTrue(t.contains("numpy.frombuffer"))
+            assertTrue(t.contains("sans aucun filtre"))
+            // Le repli décode seulement : l'étape facultative de docs/pretraitement-audio.md reste hors des modèles.
+            assertFalse(t.contains("highpass") || t.contains("dynaudnorm") || t.contains("-af "))
         }
     }
 

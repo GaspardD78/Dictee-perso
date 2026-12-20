@@ -187,4 +187,13 @@ class RecordingPipelineTest {
         assertTrue(result(input(r = mp3, busy = Busy(sending = name), driveEnabled = true)).badge.startsWith("Envoi"))
     }
 
+
+    @Test fun accessDeniedShowsStateAndGrantButtonInsteadOfRetry() {
+        val i = input(r = recording(FileKind.MP3, FileKind.VTT, FileKind.MD), errors = mapOf(Step.SEND to DriveAccess.STATUS), driveEnabled = true)
+        val drive = result(i).steps.single { it.stage == PipelineStage.DRIVE }
+        assertEquals(PipelineStatus.ERROR, drive.status)
+        assertEquals(DriveAccess.STATUS, drive.label)
+        assertEquals(DriveAccess.REASON_TEXT, drive.reason)
+        assertEquals(PipelineButton(PipelineAction.GRANT_ACCESS, "Accorder l'accès Drive et relancer"), result(i).button)
+    }
 }

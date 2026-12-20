@@ -50,11 +50,11 @@ class GoogleAuth(context: Context) {
     }
 
     /**
-     * Comme [authorize], pour le droit de lecture `drive.readonly`, demandé en autorisation incrémentale au premier usage d'un assistant.
-     * L'accord de base `drive.file` n'est pas touché.
+     * Comme [authorize], pour le droit complet `drive`, demandé en autorisation incrémentale : au premier usage d'un assistant, ou à l'envoi
+     * d'un fichier de l'assistant retouché. L'accord de base `drive.file` n'est pas touché.
      */
-    suspend fun authorizeReadonly(): AuthState {
-        val result = client.authorize(DriveClient.readonlyAuthorizationRequest()).await()
+    suspend fun authorizeFull(): AuthState {
+        val result = client.authorize(DriveClient.fullAuthorizationRequest()).await()
         if (result.hasResolution()) return AuthState.NeedsUser(result.pendingIntent!!)
         if (result.accessToken == null) throw DriveException(401, DriveClient.RENEW_MESSAGE)
         return AuthState.Granted
@@ -88,11 +88,11 @@ class GoogleAuth(context: Context) {
      * au plus 30 secondes, puis lève une [TimeoutException].
      * Un jeton qui demande l'écran d'accord lève une [DriveException] 401 : l'utilisateur doit renouveler l'accès.
      */
-    fun tokens(account: String? = null, readonly: Boolean = false): TokenSource = object : TokenSource {
+    fun tokens(account: String? = null, full: Boolean = false): TokenSource = object : TokenSource {
         override fun token(): String {
-            val scope = if (readonly) DriveClient.SCOPE_READONLY else DriveClient.SCOPE
+            val scope = if (full) DriveClient.SCOPE_FULL else DriveClient.SCOPE
             val request = if (account == null) {
-                if (readonly) DriveClient.readonlyAuthorizationRequest() else DriveClient.authorizationRequest()
+                if (full) DriveClient.fullAuthorizationRequest() else DriveClient.authorizationRequest()
             } else com.google.android.gms.auth.api.identity.AuthorizationRequest.builder()
                 .setRequestedScopes(listOf(Scope(scope)))
                 .setAccount(Account(account, "com.google")).build()

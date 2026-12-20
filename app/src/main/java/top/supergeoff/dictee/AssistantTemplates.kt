@@ -38,8 +38,16 @@ private const val GLOSSARY_LINES = """   Utilise ce glossaire pour écrire corre
 const val DEFAULT_CLAUDE_TEMPLATE = """Traite l'enregistrement {{fichier}} de mon dossier Google Drive « {{dossier}} »
 ({{lien_drive}}).
 1. Télécharge {{audio}} avec le connecteur Google Drive.
-2. Dans ton espace de travail, transcris-le avec faster-whisper (modèle medium,
-   int8, détection de langue, filtre VAD : vad_filter=True, à garder).
+2. Dans ton espace de travail, installe faster-whisper avec la commande exacte
+   pip install "faster-whisper==1.2.1" "av<19"
+   (PyAV 19 a retiré le paramètre metadata_errors que faster-whisper 1.2.1 passe à
+   av.open : sans la borne av<19, decode_audio échoue avec « unexpected keyword
+   argument 'metadata_errors' »). Si decode_audio échoue malgré tout, décode le MP3
+   toi-même, sans aucun filtre : ffmpeg -i <fichier>.mp3 -f f32le -ac 1 -ar 16000 -
+   (sortie standard), lis-la avec numpy.frombuffer(..., dtype=numpy.float32) et passe
+   ce tableau au modèle à la place du chemin du fichier. Transcris-le avec
+   faster-whisper (modèle medium, int8, détection de langue, filtre VAD :
+   vad_filter=True, à garder).
    Si des voix faibles semblent coupées, relance en baissant prudemment seulement
    vad_parameters : threshold par pas de 0.05 (jamais sous 0.30) et speech_pad_ms
    par pas de 100 (jamais au-delà de 800). Lis d'abord les valeurs par défaut de la
@@ -90,8 +98,16 @@ const val DEFAULT_CLAUDE_BATCH_TEMPLATE = """Traite ces {{nombre}} enregistremen
 {{liste_fichiers}}
 Pour chaque fichier, l'un après l'autre :
 1. Télécharge le MP3 avec le connecteur Google Drive.
-2. Dans ton espace de travail, transcris-le avec faster-whisper (modèle medium,
-   int8, détection de langue, filtre VAD : vad_filter=True, à garder).
+2. Dans ton espace de travail, installe faster-whisper avec la commande exacte
+   pip install "faster-whisper==1.2.1" "av<19"
+   (PyAV 19 a retiré le paramètre metadata_errors que faster-whisper 1.2.1 passe à
+   av.open : sans la borne av<19, decode_audio échoue avec « unexpected keyword
+   argument 'metadata_errors' »). Si decode_audio échoue malgré tout, décode le MP3
+   toi-même, sans aucun filtre : ffmpeg -i <fichier>.mp3 -f f32le -ac 1 -ar 16000 -
+   (sortie standard), lis-la avec numpy.frombuffer(..., dtype=numpy.float32) et passe
+   ce tableau au modèle à la place du chemin du fichier. Transcris-le avec
+   faster-whisper (modèle medium, int8, détection de langue, filtre VAD :
+   vad_filter=True, à garder).
    Si des voix faibles semblent coupées, relance en baissant prudemment seulement
    vad_parameters : threshold par pas de 0.05 (jamais sous 0.30) et speech_pad_ms
    par pas de 100 (jamais au-delà de 800). Lis d'abord les valeurs par défaut de la
