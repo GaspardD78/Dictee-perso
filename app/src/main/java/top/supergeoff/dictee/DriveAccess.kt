@@ -16,7 +16,7 @@ object DriveAccess {
     const val REASON_TEXT = "Drive a refusé la modification d'un fichier créé par ton assistant. Accorde le droit complet sur Drive (ou vérifie que tu peux modifier ce fichier), puis relance : l'envoi reprendra."
 
     /** Suppression refusée d'un fichier créé par un assistant, faute du droit complet. */
-    const val DELETE_MESSAGE = "fichier créé par ton assistant, Dictée n'a pas encore le droit complet sur Drive. Lance un envoi vers Drive pour l'accorder, puis supprime à nouveau."
+    const val DELETE_MESSAGE = "fichier créé par ton assistant, Dictée n'a pas encore le droit complet sur Drive. Accorde-le avec « Traiter avec… », « Vérifier maintenant » ou « Accorder l'accès Drive et relancer », puis supprime à nouveau."
 
     /** Message affiché avant l'écran de Google qui demande le droit complet. */
     const val ASK_MESSAGE = "Dictée a besoin du droit complet sur Drive pour lire et modifier les fichiers que ton assistant y dépose. Google va te le demander, une seule fois."
